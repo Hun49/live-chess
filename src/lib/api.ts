@@ -93,6 +93,8 @@ export interface CoachAvatars {
   right: string | null;
 }
 
+export type DrillCategory = 'hanging' | 'tactics' | 'opening' | 'endgame' | 'time';
+
 export interface BlunderDrillItem {
   id: string;
   gameId: string | null;
@@ -108,6 +110,7 @@ export interface BlunderDrillItem {
   classification: 'blunder' | 'miss' | 'mistake';
   winLoss: number;
   openingName: string | null;
+  category: DrillCategory;
   attempts: number;
   correct: number;
   streak: number;
@@ -115,6 +118,44 @@ export interface BlunderDrillItem {
   nextDueAt: number;
   lastPracticedAt: number | null;
   createdAt: number;
+}
+
+export interface WeaknessReport {
+  gamesScanned: number;
+  totalUserMoves: number;
+  avgAccuracy: number;
+  buckets: {
+    hanging: number;
+    tactics: number;
+    opening: number;
+    conversion: number;
+    endgame: number;
+    time: number;
+  };
+  endgameAccSum: number;
+  endgameGames: number;
+  accSum: number;
+}
+
+export interface WeaknessScanState {
+  username: string | null;
+  targetCount: number;
+  scannedIds: string[];
+  report: WeaknessReport | null;
+  updatedAt: number | null;
+}
+
+export interface BatchGameItem {
+  gameId: string;
+  endTime: number;
+  timeClass: string | null;
+  white: string;
+  whiteRating: number | null;
+  black: string;
+  blackRating: number | null;
+  result: string;
+  userColor: 'w' | 'b';
+  pgn: string;
 }
 
 export interface DrillsResponse {
@@ -137,6 +178,7 @@ export interface HarvestDrillPayload {
     color: 'w' | 'b';
     classification: 'blunder' | 'miss' | 'mistake';
     winLoss: number;
+    category?: DrillCategory;
   }>;
 }
 
@@ -282,5 +324,21 @@ export const api = {
   },
   async deleteDrill(id: string): Promise<void> {
     await request(`/api/drills/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  // Last 100 Games Weakness Scanner
+  async getGamesBatch(username?: string, limit = 100): Promise<{ username: string | null; games: BatchGameItem[] }> {
+    const q = new URLSearchParams({ limit: String(limit) });
+    if (username) q.set('username', username);
+    return request(`/api/chesscom/games-batch?${q.toString()}`);
+  },
+  async getWeaknessScan(username?: string): Promise<WeaknessScanState> {
+    const q = username ? `?username=${encodeURIComponent(username)}` : '';
+    return request(`/api/weakness-scan${q}`);
+  },
+  async saveWeaknessScan(payload: { username: string; targetCount: number; scannedIds: string[]; report: WeaknessReport }): Promise<void> {
+    await request('/api/weakness-scan', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  async resetWeaknessScan(username: string): Promise<void> {
+    await request(`/api/weakness-scan?username=${encodeURIComponent(username)}`, { method: 'DELETE' });
   },
 };

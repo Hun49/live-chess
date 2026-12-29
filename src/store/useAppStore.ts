@@ -20,6 +20,9 @@ export interface Settings {
   theme: ThemeSetting;
   lastBandId: string;
   botDepth: number;
+  voiceEnabled: boolean;
+  voiceId: string;
+  voiceAutoSpeak: boolean;
 }
 
 const STORAGE_KEY = 'livechess.settings.v1';
@@ -30,6 +33,9 @@ const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
   lastBandId: DEFAULT_BAND_ID,
   botDepth: 14,
+  voiceEnabled: false,
+  voiceId: 'am_michael',
+  voiceAutoSpeak: false,
 };
 
 function getSystemTheme(): 'light' | 'dark' {

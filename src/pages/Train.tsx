@@ -31,6 +31,7 @@ import { formatScore, type MoveClass } from '@/engine/metrics';
 import { api } from '@/lib/api';
 import { playSound } from '@/lib/sounds';
 import { cn } from '@/lib/utils';
+import { classifyWeaknessCategory } from '@/lib/weakness';
 import { ReportView } from '@/components/ReportView';
 
 type GameOutcome = {
@@ -327,6 +328,12 @@ export default function TrainPage() {
                   color: m.color,
                   classification: m.classification === 'miss' ? ('miss' as const) : ('blunder' as const),
                   winLoss: m.loss,
+                  category: classifyWeaknessCategory({
+                    ply: m.ply,
+                    fenBefore: st.fenBefore,
+                    fenAfter: st.fenAfter,
+                    playedColor: m.color,
+                  }),
                 };
               })
               .filter((x) => x.fenBefore);

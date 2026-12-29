@@ -36,9 +36,10 @@ import { analyzeGame, loadPgn, terminalScore, type GameSummary, type ParsedGame 
 import { computeThreatRadar, explainMoveCoach, kingsInCheckSquare, legalDests, pvLineText, pvToSan, uciToSan } from '@/engine/chess-utils';
 import { evalText, formatScore, scoreWinPercent } from '@/engine/metrics';
 import type { EvalResult } from '@/engine/types';
-import { api } from '@/lib/api';
+import { api, type ChessComProfile } from '@/lib/api';
 import { playSound } from '@/lib/sounds';
 import { cn, downloadText } from '@/lib/utils';
+import { classifyWeaknessCategory, parseClockSecondsFromPgn } from '@/lib/weakness';
 
 const EXAMPLE_PGN = `[Event "Paris Opera"]
 [Site "Paris FRA"]
@@ -84,6 +85,97 @@ export default function AnalyzePage() {
   const [showRadar, setShowRadar] = useState(false);
   const [savedId, setSavedId] = useState<string | null>(null);
   const [retryState, setRetryState] = useState<{ status: 'active' | 'solved' | 'wrong'; lastPlayed?: string } | null>(null);
+  const [mainProfile, setMainProfile] = useState<ChessComProfile | null>(null);
+  const [playerSide, setPlayerSide] = useState<'w' | 'b' | 'both' | null>(null);
+  const [askSidePrompt, setAskSidePrompt] = useState(false);
+  const harvestedForRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    void api
+      .listChessComProfiles()
+      .then((res) => {
+        const main = res.profiles.find((p) => p.isMain) ?? null;
+        setMainProfile(main);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const matchMainSide = useCallback(
+    (headers: Record<string, string>, main: ChessComProfile | null): 'w' | 'b' | null => {
+      if (!main) return null;
+      const targets = [main.username.toLowerCase(), main.displayName.toLowerCase()].filter(Boolean);
+      const w = (headers.White ?? '').toLowerCase().trim();
+      const b = (headers.Black ?? '').toLowerCase().trim();
+      if (targets.includes(w)) return 'w';
+      if (targets.includes(b)) return 'b';
+      return null;
+    },
+    [],
+  );
+
+  // Re-check main Chess.com account if it finished loading after a game was already opened
+  useEffect(() => {
+    if (!loaded || loaded.mode !== 'game' || playerSide !== null || !mainProfile) return;
+    const matched = matchMainSide(loaded.game.headers, mainProfile);
+    if (matched) {
+      setPlayerSide(matched);
+      setAskSidePrompt(false);
+      setOrientation(matched === 'b' ? 'black' : 'white');
+    }
+  }, [loaded, playerSide, mainProfile, matchMainSide]);
+
+  const harvestForSide = useCallback(
+    async (
+      summary: GameSummary,
+      gameSteps: ParsedGame['steps'],
+      pgn: string,
+      title: string,
+      targetGameId: string | null,
+      side: 'w' | 'b' | 'both',
+    ) => {
+      const clocks = parseClockSecondsFromPgn(pgn);
+      const items = summary.moves
+        .filter((m) => {
+          if (side !== 'both' && m.color !== side) return false;
+          return (m.classification === 'blunder' || m.classification === 'miss' || m.loss >= 15) && m.bestMoveUci && m.bestMoveSan && m.bestMoveUci !== m.uci;
+        })
+        .map((m) => {
+          const st = gameSteps[m.ply - 1];
+          if (!st) return null;
+          return {
+            ply: m.ply,
+            fenBefore: st.fenBefore,
+            playedSan: m.san,
+            playedUci: m.uci,
+            bestSan: m.bestMoveSan!,
+            bestUci: m.bestMoveUci!,
+            color: m.color,
+            classification: m.classification === 'miss' ? ('miss' as const) : ('blunder' as const),
+            winLoss: m.loss,
+            category: classifyWeaknessCategory({
+              ply: m.ply,
+              fenBefore: st.fenBefore,
+              fenAfter: st.fenAfter,
+              playedColor: m.color,
+              clockSec: clocks[m.ply - 1] ?? null,
+            }),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => !!x);
+      if (items.length > 0) {
+        await api
+          .harvestDrills({
+            gameId: targetGameId,
+            source: 'analysis',
+            title,
+            openingName: summary.opening?.name ?? null,
+            items,
+          })
+          .catch(() => undefined);
+      }
+    },
+    [],
+  );
 
   // Input form state
   const [inputMode, setInputMode] = useState<'pgn' | 'fen' | 'chesscom'>('pgn');
@@ -137,22 +229,34 @@ export default function AnalyzePage() {
   }, [engine]);
 
   const applyGame = useCallback(
-    (game: ParsedGame, pgn: string, title: string, saved: GameSummary | null, savedGameId: string | null, initialPly = 0) => {
+    (
+      game: ParsedGame,
+      pgn: string,
+      title: string,
+      saved: GameSummary | null,
+      savedGameId: string | null,
+      initialPly = 0,
+      knownSide?: 'w' | 'b' | null,
+    ) => {
       stopAnalysis();
       loadedGameIdRef.current = savedGameId;
       loadedFenRef.current = null;
+      harvestedForRef.current = null;
       setLoaded({ mode: 'game', game, pgn, title });
       const full = saved && isFullSummary(saved) ? saved : null;
       setAnalysis(full);
       setSavedId(savedGameId);
       const clampedPly = Math.max(0, Math.min(game.steps.length, initialPly));
       setCurrentPly(clampedPly);
-      setOrientation('white');
+      const detected = knownSide ?? matchMainSide(game.headers, mainProfile);
+      setPlayerSide(detected);
+      setAskSidePrompt(!detected);
+      setOrientation(detected === 'b' ? 'black' : 'white');
       setPreview(null);
       setProgress({ done: 0, total: game.steps.length + 1 });
       setTab(clampedPly > 0 ? 'moves' : full ? 'report' : 'moves');
     },
-    [stopAnalysis],
+    [stopAnalysis, matchMainSide, mainProfile],
   );
 
   const applyPosition = useCallback(
@@ -197,7 +301,7 @@ export default function AnalyzePage() {
         }
         const parsedPly = Number.parseInt(plyParam ?? '', 10);
         const initialPly = Number.isFinite(parsedPly) ? parsedPly : 0;
-        applyGame(parsed, g.pgn, g.title, isFullSummary(g.summary) ? g.summary : null, g.id, initialPly);
+        applyGame(parsed, g.pgn, g.title, isFullSummary(g.summary) ? g.summary : null, g.id, initialPly, g.userColor ?? null);
       } catch {
         if (alive) toast('Could not load that saved game', 'error');
       }
@@ -380,34 +484,10 @@ export default function AnalyzePage() {
           }
         }
 
-        // Auto-harvest blunders & missed wins into the Personal Blunder Gym
-        const harvestItems = finalSummary.moves
-          .filter((m) => (m.classification === 'blunder' || m.classification === 'miss' || m.loss >= 15) && m.bestMoveUci && m.bestMoveSan && m.bestMoveUci !== m.uci)
-          .map((m) => {
-            const st = currentLoaded.game.steps[m.ply - 1];
-            return {
-              ply: m.ply,
-              fenBefore: st?.fenBefore ?? '',
-              playedSan: m.san,
-              playedUci: m.uci,
-              bestSan: m.bestMoveSan!,
-              bestUci: m.bestMoveUci!,
-              color: m.color,
-              classification: m.classification === 'miss' ? ('miss' as const) : ('blunder' as const),
-              winLoss: m.loss,
-            };
-          })
-          .filter((x) => x.fenBefore);
-        if (harvestItems.length > 0 && runIdRef.current === myRun) {
-          void api
-            .harvestDrills({
-              gameId: targetGameId,
-              source: 'analysis',
-              title: currentLoaded.title,
-              openingName: finalSummary.opening?.name ?? null,
-              items: harvestItems,
-            })
-            .catch(() => undefined);
+        // Auto-harvest only the user's side if matched/selected (otherwise wait for the inline side prompt!)
+        if (playerSide && runIdRef.current === myRun && harvestedForRef.current !== `${targetGameId ?? currentLoaded.title}:${playerSide}`) {
+          harvestedForRef.current = `${targetGameId ?? currentLoaded.title}:${playerSide}`;
+          void harvestForSide(finalSummary, currentLoaded.game.steps, currentLoaded.pgn, currentLoaded.title, targetGameId, playerSide);
         }
       } catch (err) {
         console.error(err);
@@ -797,6 +877,19 @@ export default function AnalyzePage() {
   const nameByColor: Record<'w' | 'b', string> = { w: headerWhite, b: headerBlack };
   const progressPct = progress.total ? (progress.done / progress.total) * 100 : 0;
 
+  const choosePlayerSide = (side: 'w' | 'b' | 'both') => {
+    setPlayerSide(side);
+    setAskSidePrompt(false);
+    if (side === 'w') setOrientation('white');
+    else if (side === 'b') setOrientation('black');
+    if (loaded?.mode === 'game' && analysis && harvestedForRef.current !== `${savedId ?? loaded.title}:${side}`) {
+      harvestedForRef.current = `${savedId ?? loaded.title}:${side}`;
+      void harvestForSide(analysis, loaded.game.steps, loaded.pgn, loaded.title, savedId, side).then(() => {
+        toast(side === 'both' ? 'Harvesting key mistakes from both sides' : `Saved ${side === 'w' ? 'White' : 'Black'} perspective & updated drills`, 'success');
+      });
+    }
+  };
+
   const PlayerRow = ({ color }: { color: 'w' | 'b' }) => (
     <div className="flex items-center justify-between gap-2 py-2">
       <div className="flex min-w-0 items-center gap-2.5">
@@ -809,7 +902,10 @@ export default function AnalyzePage() {
           {color === 'w' ? 'W' : 'B'}
         </span>
         <div className="min-w-0">
-          <div className="truncate text-[13px] font-bold text-ink">{nameByColor[color]}</div>
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[13px] font-bold text-ink">{nameByColor[color]}</span>
+            {playerSide === color && <span className="chip border-primary/30 bg-primary/10 px-1.5 py-0 text-[9.5px] font-bold text-primary-2">You</span>}
+          </div>
           <div className="text-[10px] text-faint">{color === 'w' ? 'White' : 'Black'}</div>
         </div>
       </div>
@@ -857,6 +953,15 @@ export default function AnalyzePage() {
         <div className="flex flex-wrap items-center gap-2">
           {loaded.mode === 'game' && (
             <>
+              <Segmented<'w' | 'b' | 'both'>
+                options={[
+                  { value: 'w', label: 'You: W' },
+                  { value: 'b', label: 'You: B' },
+                  { value: 'both', label: 'Both' },
+                ]}
+                value={playerSide ?? 'both'}
+                onChange={choosePlayerSide}
+              />
               <button
                 type="button"
                 className="btn-soft px-3 py-2 text-xs"
@@ -883,6 +988,26 @@ export default function AnalyzePage() {
           </button>
         </div>
       </div>
+
+      {/* Inline side prompt when neither player matches the user's main Chess.com account */}
+      {loaded.mode === 'game' && askSidePrompt && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/35 bg-primary/8 px-4 py-2.5">
+          <span className="text-[12.5px] font-medium text-ink">
+            Which side were you playing? <span className="text-muted">(So we flip the board &amp; only harvest your mistakes into Drills)</span>
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button type="button" className="btn-soft px-3 py-1 text-xs" onClick={() => choosePlayerSide('w')}>
+              White ({headerWhite})
+            </button>
+            <button type="button" className="btn-soft px-3 py-1 text-xs" onClick={() => choosePlayerSide('b')}>
+              Black ({headerBlack})
+            </button>
+            <button type="button" className="btn-ghost px-2.5 py-1 text-xs" onClick={() => choosePlayerSide('both')}>
+              Random / Both
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_440px] xl:gap-6">
         {/* ---------- Board column ---------- */}

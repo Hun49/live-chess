@@ -1,3 +1,7 @@
+import { Loader2, Square, Volume2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useSettings } from '@/context/SettingsContext';
+import { speakCoachText, stopCoachSpeech } from '@/lib/coach-voice';
 import { cn } from '@/lib/utils';
 
 export type CoachMood = 'idle' | 'thinking' | 'happy' | 'brilliant' | 'warning' | 'mistake' | 'pass';
@@ -60,7 +64,48 @@ function preloadCoachSprites() {
 
 export function CoachAvatar({ mood, message, sublabel = 'Coach', size = 'md', flat = false, className }: CoachAvatarProps) {
   preloadCoachSprites();
+  const { settings } = useSettings();
+  const [speaking, setSpeaking] = useState(false);
+  const lastSpokenRef = useRef('');
   const src = SPRITES[mood];
+
+  const handleSpeak = async () => {
+    if (speaking) {
+      stopCoachSpeech();
+      setSpeaking(false);
+      return;
+    }
+    setSpeaking(true);
+    try {
+      await speakCoachText(message, {
+        voiceId: settings.voiceId,
+        reactionKey: mood === 'brilliant' || mood === 'pass' || mood === 'mistake' ? mood : undefined,
+      });
+    } catch {
+      /* ignore TTS failures silently */
+    } finally {
+      setSpeaking(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!settings.voiceEnabled || !settings.voiceAutoSpeak) return;
+    if (!message || message === lastSpokenRef.current) return;
+    lastSpokenRef.current = message;
+    let alive = true;
+    setSpeaking(true);
+    void speakCoachText(message, {
+      voiceId: settings.voiceId,
+      reactionKey: mood === 'brilliant' || mood === 'pass' || mood === 'mistake' ? mood : undefined,
+    })
+      .catch(() => undefined)
+      .finally(() => {
+        if (alive) setSpeaking(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [message, mood, settings.voiceEnabled, settings.voiceAutoSpeak, settings.voiceId]);
 
   return (
     <div className={cn('flex items-start gap-3', className)}>
@@ -91,10 +136,25 @@ export function CoachAvatar({ mood, message, sublabel = 'Coach', size = 'md', fl
       <div className={cn('min-w-0 flex-1', flat ? 'py-0.5' : 'rounded-lg border border-line bg-surface px-3 py-2')}>
         <div className="mb-0.5 flex items-center justify-between gap-2">
           <span className="truncate text-[10px] font-semibold tracking-wider text-faint uppercase">{sublabel}</span>
-          {mood === 'thinking' && <span className="text-[10px] font-medium text-warn">Your turn</span>}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {mood === 'thinking' && <span className="text-[10px] font-medium text-warn">Your turn</span>}
+            {settings.voiceEnabled && (
+              <button
+                type="button"
+                onClick={() => void handleSpeak()}
+                className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-faint transition-colors hover:bg-surface-2 hover:text-ink"
+                title={speaking ? 'Stop coach voice' : 'Listen to coach'}
+                aria-label={speaking ? 'Stop coach voice' : 'Listen to coach'}
+              >
+                {speaking ? <Square size={10} className="fill-current text-primary" /> : <Volume2 size={12} />}
+              </button>
+            )}
+          </div>
         </div>
         <p className="text-[12.5px] leading-relaxed text-ink">{message}</p>
       </div>
     </div>
   );
 }
+
+export { Loader2 };

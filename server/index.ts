@@ -9,6 +9,7 @@ import { auth } from './auth';
 import {
   deleteProfile,
   getPersonalOpeningExplorer,
+  getRecentGamesBatch,
   getSyncedGamePgn,
   listProfiles,
   listSyncedGames,
@@ -31,7 +32,7 @@ const app = new Hono();
 app.use('*', async (c, next) => {
   await next();
   c.header('Cross-Origin-Opener-Policy', 'same-origin');
-  c.header('Cross-Origin-Embedder-Policy', 'require-corp');
+  c.header('Cross-Origin-Embedder-Policy', 'credentialless');
   c.header('Cross-Origin-Resource-Policy', 'same-origin');
   if (c.req.path.startsWith('/assets/') || c.req.path.startsWith('/coach/') || c.req.path.startsWith('/engine/') || c.req.path.startsWith('/pieces/') || c.req.path.startsWith('/sounds/')) {
     c.header('Cache-Control', 'public, max-age=31536000, immutable');
@@ -271,8 +272,8 @@ const listDrillsStmt = sqlite.prepare(
 const getDrillStmt = sqlite.prepare('SELECT * FROM blunder_drills WHERE id = ? AND user_id = ?');
 const insertDrillStmt = sqlite.prepare(`
   INSERT OR IGNORE INTO blunder_drills
-    (id, user_id, game_id, source, title, ply, fen_before, played_san, played_uci, best_san, best_uci, color, classification, win_loss, opening_name, attempts, correct, streak, mastered, next_due_at, last_practiced_at, created_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, NULL, ?)
+    (id, user_id, game_id, source, title, ply, fen_before, played_san, played_uci, best_san, best_uci, color, classification, win_loss, opening_name, category, attempts, correct, streak, mastered, next_due_at, last_practiced_at, created_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, NULL, ?)
 `);
 const updateDrillAttemptStmt = sqlite.prepare(`
   UPDATE blunder_drills SET
@@ -302,6 +303,7 @@ function serializeDrill(r: any) {
     classification: r.classification as 'blunder' | 'miss' | 'mistake',
     winLoss: r.win_loss,
     openingName: r.opening_name,
+    category: (r.category as string | null) ?? 'tactics',
     attempts: r.attempts,
     correct: r.correct,
     streak: r.streak,
@@ -358,7 +360,8 @@ app.post('/api/drills/harvest', async (c) => {
     const winLoss = Math.max(0, Math.min(100, Number(item?.winLoss) || 0));
     const color = item?.color === 'b' ? 'b' : 'w';
     const ply = Math.max(1, Math.round(Number(item?.ply) || 1));
-    const res = insertDrillStmt.run(id, user.id, gameId, source, title, ply, fenBefore, playedSan, playedUci, bestSan, bestUci, color, cls, winLoss, openingName, now, now);
+    const category = ['hanging', 'tactics', 'opening', 'endgame', 'time'].includes(item?.category) ? String(item.category) : 'tactics';
+    const res = insertDrillStmt.run(id, user.id, gameId, source, title, ply, fenBefore, playedSan, playedUci, bestSan, bestUci, color, cls, winLoss, openingName, category, now, now);
     if (res.changes > 0) added++;
   }
   return c.json({ added });
@@ -386,6 +389,71 @@ app.delete('/api/drills/:id', async (c) => {
   const user = await requireUser(c);
   if (!user) return c.json({ error: 'unauthorized' }, 401);
   deleteDrillStmt.run(c.req.param('id'), user.id);
+  return c.json({ ok: true });
+});
+
+// ---- Last 100 Games Weakness Scanner API ----
+app.get('/api/chesscom/games-batch', async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: 'unauthorized' }, 401);
+  let username = c.req.query('username') ?? '';
+  if (!username) {
+    const profs = listProfiles(user.id).profiles;
+    username = (profs.find((p) => p.isMain) ?? profs[0])?.username ?? '';
+  }
+  const limit = Number.parseInt(c.req.query('limit') ?? '100', 10) || 100;
+  return c.json(getRecentGamesBatch(user.id, username, limit));
+});
+
+const getWeaknessScanStmt = sqlite.prepare('SELECT * FROM weakness_scans WHERE user_id = ? AND username = ?');
+const upsertWeaknessScanStmt = sqlite.prepare(`
+  INSERT INTO weakness_scans (user_id, username, target_count, scanned_ids_json, report_json, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?)
+  ON CONFLICT(user_id, username) DO UPDATE SET
+    target_count = excluded.target_count,
+    scanned_ids_json = excluded.scanned_ids_json,
+    report_json = excluded.report_json,
+    updated_at = excluded.updated_at
+`);
+const deleteWeaknessScanStmt = sqlite.prepare('DELETE FROM weakness_scans WHERE user_id = ? AND username = ?');
+
+app.get('/api/weakness-scan', async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: 'unauthorized' }, 401);
+  let username = (c.req.query('username') ?? '').trim().toLowerCase();
+  if (!username) {
+    const profs = listProfiles(user.id).profiles;
+    username = (profs.find((p) => p.isMain) ?? profs[0])?.username ?? '';
+  }
+  if (!username) return c.json({ username: null, scannedIds: [], report: null, targetCount: 100, updatedAt: null });
+  const row = getWeaknessScanStmt.get(user.id, username) as any;
+  if (!row) return c.json({ username, scannedIds: [], report: null, targetCount: 100, updatedAt: null });
+  let scannedIds: string[] = [];
+  let report: unknown = null;
+  try { scannedIds = JSON.parse(row.scanned_ids_json || '[]'); } catch { scannedIds = []; }
+  try { report = JSON.parse(row.report_json || 'null'); } catch { report = null; }
+  return c.json({ username, scannedIds, report, targetCount: row.target_count, updatedAt: row.updated_at });
+});
+
+app.post('/api/weakness-scan', async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: 'unauthorized' }, 401);
+  const body = (await c.req.json().catch(() => ({}))) as any;
+  const username = String(body?.username ?? '').trim().toLowerCase();
+  if (!username) return c.json({ error: 'missing username' }, 400);
+  const targetCount = Math.max(1, Math.min(100, Number(body?.targetCount) || 100));
+  const scannedIds = Array.isArray(body?.scannedIds) ? body.scannedIds.slice(0, 200).map(String) : [];
+  const report = body?.report ?? null;
+  const now = Date.now();
+  upsertWeaknessScanStmt.run(user.id, username, targetCount, JSON.stringify(scannedIds), JSON.stringify(report), now);
+  return c.json({ ok: true, updatedAt: now });
+});
+
+app.delete('/api/weakness-scan', async (c) => {
+  const user = await requireUser(c);
+  if (!user) return c.json({ error: 'unauthorized' }, 401);
+  const username = (c.req.query('username') ?? '').trim().toLowerCase();
+  if (username) deleteWeaknessScanStmt.run(user.id, username);
   return c.json({ ok: true });
 });
 

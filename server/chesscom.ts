@@ -440,6 +440,33 @@ export function getSyncedGamePgn(userId: string, rawUsername: string, gameId: st
   };
 }
 
+export function getRecentGamesBatch(userId: string, rawUsername: string, limit = 100) {
+  const username = normalizeUsername(rawUsername);
+  if (!username) return { username: null, games: [] };
+  const cap = Math.max(1, Math.min(100, limit));
+  const rows = sqlite
+    .prepare(
+      `SELECT game_id, end_time, time_class, white_username, white_rating, black_username, black_rating, result, pgn
+       FROM chesscom_games WHERE user_id = ? AND username = ? ORDER BY end_time DESC LIMIT ?`,
+    )
+    .all(userId, username, cap) as any[];
+  return {
+    username,
+    games: rows.map((r) => ({
+      gameId: r.game_id as string,
+      endTime: r.end_time as number,
+      timeClass: (r.time_class as string | null) ?? null,
+      white: String(r.white_username ?? 'White'),
+      whiteRating: (r.white_rating as number | null) ?? null,
+      black: String(r.black_username ?? 'Black'),
+      blackRating: (r.black_rating as number | null) ?? null,
+      result: String(r.result ?? '*'),
+      userColor: String(r.white_username ?? '').toLowerCase() === username ? ('w' as const) : ('b' as const),
+      pgn: String(r.pgn ?? ''),
+    })),
+  };
+}
+
 // ---- Personal Opening Explorer & Leak Radar (cached in memory per profile sync) ----
 interface ExplorerGame {
   gameId: string;

@@ -1,4 +1,4 @@
-import { BadgeCheck, Loader2, LogIn, LogOut, Monitor, Moon, RefreshCw, Sun, Trash2, WifiOff } from 'lucide-react';
+import { BadgeCheck, Loader2, LogIn, LogOut, Monitor, Moon, RefreshCw, Sun, Trash2, Volume2, WifiOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChessComPanel } from '@/components/ChessComPanel';
@@ -9,6 +9,7 @@ import { useGames } from '@/context/GamesContext';
 import { DEPTH_PRESETS, useSettings, type DepthSetting, type ThemeSetting } from '@/context/SettingsContext';
 import { useToast } from '@/context/ToastContext';
 import { authClient } from '@/lib/auth-client';
+import { COACH_VOICES, clearVoiceCache, ensureKokoroLoaded, getVoiceCacheCount, speakCoachText } from '@/lib/coach-voice';
 import { cn, formatDate } from '@/lib/utils';
 
 function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
@@ -56,16 +57,51 @@ export default function SettingsPage() {
   const [clearing, setClearing] = useState(false);
   const [cacheCount, setCacheCount] = useState<number | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
+  const [voiceCacheCount, setVoiceCacheCount] = useState<number | null>(null);
+  const [voiceStatus, setVoiceStatus] = useState<string | null>(null);
+  const [voicePct, setVoicePct] = useState<number | null>(null);
+  const [voiceBusy, setVoiceBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
     void cache.count().then((n) => {
       if (active) setCacheCount(n);
     });
+    void getVoiceCacheCount().then((n) => {
+      if (active) setVoiceCacheCount(n);
+    });
     return () => {
       active = false;
     };
   }, [cache]);
+
+  const testCoachVoice = async () => {
+    setVoiceBusy(true);
+    setVoicePct(5);
+    setVoiceStatus('Preparing Kokoro-82M…');
+    try {
+      await ensureKokoroLoaded((pct, msg) => {
+        setVoicePct(pct);
+        setVoiceStatus(msg);
+      });
+      await speakCoachText('Knight takes b5, check! Great tactical sacrifice — let us climb past 1000 together.', {
+        voiceId: settings.voiceId,
+      });
+      const cnt = await getVoiceCacheCount();
+      setVoiceCacheCount(cnt);
+      setVoiceStatus('Voice Coach ready');
+    } catch (err) {
+      setVoiceStatus(err instanceof Error ? err.message : 'Could not load Kokoro voice model');
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+
+  const handleClearVoiceCache = async () => {
+    await clearVoiceCache();
+    setVoiceCacheCount(0);
+    toast('Voice cache cleared', 'success');
+  };
 
   const clearEvalCache = async () => {
     setClearingCache(true);
@@ -192,6 +228,73 @@ export default function SettingsPage() {
         <div className="flex items-center justify-between rounded-lg border border-line bg-bg-2 px-4 py-3">
           <span className="text-[13px] font-medium text-ink">{settings.sound ? 'Enabled' : 'Muted'}</span>
           <Toggle checked={settings.sound} onChange={(v) => update({ sound: v })} label="Toggle sounds" />
+        </div>
+      </PrefRow>
+
+      {/* Voice Coach (Kokoro-82M local TTS) */}
+      <PrefRow
+        title="Voice Coach (TTS)"
+        description="Local offline Kokoro-82M neural voice (Apache 2.0, ~85 MB downloaded once into IndexedDB). Speaks any dynamic move, opening, or drill."
+      >
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between rounded-lg border border-line bg-bg-2 px-4 py-3">
+            <div>
+              <div className="text-[13px] font-medium text-ink">{settings.voiceEnabled ? 'Enabled' : 'Disabled'}</div>
+              <div className="text-[11px] text-muted">Shows a Listen button on Coach messages. Optional /voice/ MP3 overrides supported.</div>
+            </div>
+            <Toggle checked={settings.voiceEnabled} onChange={(v) => update({ voiceEnabled: v })} label="Toggle voice coach" />
+          </div>
+
+          {settings.voiceEnabled && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-bg-2 px-4 py-3">
+                <div>
+                  <div className="text-[12.5px] font-semibold text-ink">Coach voice</div>
+                  <div className="text-[11px] text-muted">Auto-speak converts chess notation (e.g. Nxb5+) into plain English.</div>
+                </div>
+                <select
+                  id="coach-voice-id"
+                  name="coach-voice-id"
+                  className="input w-auto py-1.5 text-xs"
+                  value={settings.voiceId}
+                  onChange={(e) => update({ voiceId: e.target.value })}
+                >
+                  {COACH_VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label} · {v.accent}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border border-line bg-bg-2 px-4 py-3">
+                <span className="text-[12.5px] font-medium text-ink">Auto-speak new Coach messages</span>
+                <Toggle checked={settings.voiceAutoSpeak} onChange={(v) => update({ voiceAutoSpeak: v })} label="Toggle auto-speak" />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-bg-2 px-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[12px] font-medium text-ink">
+                    {voiceStatus ?? (voiceCacheCount !== null ? `${voiceCacheCount} cached voice clip${voiceCacheCount === 1 ? '' : 's'}` : 'Ready to download on demand')}
+                  </div>
+                  {voicePct !== null && voiceBusy && (
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-3">
+                      <div className="h-full bg-primary transition-all" style={{ width: `${voicePct}%` }} />
+                    </div>
+                  )}
+                </div>
+                <div className="flex gap-2">
+                  <button type="button" className="btn-primary px-3 py-1.5 text-[12px]" onClick={() => void testCoachVoice()} disabled={voiceBusy}>
+                    {voiceBusy ? <Loader2 size={13} className="animate-spin" /> : <Volume2 size={13} />}
+                    Test voice
+                  </button>
+                  <button type="button" className="btn-soft px-3 py-1.5 text-[12px]" onClick={() => void handleClearVoiceCache()} disabled={!voiceCacheCount}>
+                    <Trash2 size={13} /> Clear
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </PrefRow>
 

@@ -113,7 +113,24 @@ sqlite.exec(`
     created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_drills_user_due ON blunder_drills(user_id, mastered, next_due_at ASC);
+
+  CREATE TABLE IF NOT EXISTS weakness_scans (
+    user_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    target_count INTEGER NOT NULL DEFAULT 100,
+    scanned_ids_json TEXT NOT NULL DEFAULT '[]',
+    report_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, username)
+  );
 `);
+
+// Safe migration: add optional weakness category tag on blunder_drills
+try {
+  sqlite.exec('ALTER TABLE blunder_drills ADD COLUMN category TEXT');
+} catch {
+  /* column already exists */
+}
 
 export const AVATAR_DIR = path.join(dataDir, 'avatars');
 fs.mkdirSync(AVATAR_DIR, { recursive: true });
