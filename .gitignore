@@ -1,0 +1,15 @@
+node_modules
+dist
+data
+.DS_Store
+*.log
+.vite
+.env
+.env.*
+# Raw personal photos stay local (stylized sprites in public/coach/ are committed)
+public/assets
+# Large ~95 MB Stockfish WASM binaries stay local (wrappers & lite WASM are committed)
+public/engine/stockfish-19.wasm
+public/engine/stockfish-19-single.wasm
+# Old reference ET-Chess mockups stay local (keeps git pushes lean)
+design/mockups

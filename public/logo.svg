@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="lc-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#12E0A2"/>
+      <stop offset="0.55" stop-color="#06B886"/>
+      <stop offset="1" stop-color="#048A66"/>
+    </linearGradient>
+    <linearGradient id="lc-crown" x1="32" y1="14" x2="32" y2="52" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#D8FBEF"/>
+    </linearGradient>
+    <filter id="lc-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="1.4" flood-color="#023D2D" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="17" fill="url(#lc-bg)"/>
+  <rect x="1" y="1" width="62" height="62" rx="17" stroke="#B8FFE7" stroke-opacity="0.35" stroke-width="1.2"/>
+  <g filter="url(#lc-shadow)">
+    <path d="M14.5 27.2c0-.9.95-1.45 1.72-1L23.6 30.6c.62.37 1.4.3 1.95-.17l5.55-4.8c.55-.47 1.37-.45 1.9.05l5.02 4.75c.55.47 1.33.55 1.95.18l7.38-4.4c.77-.45 1.72.1 1.72 1v16.6c0 .62-.5 1.12-1.12 1.12H15.62c-.62 0-1.12-.5-1.12-1.12V27.2Z" fill="url(#lc-crown)"/>
+    <rect x="18.2" y="46.4" width="27.6" height="3.6" rx="1.8" fill="#D8FBEF"/>
+  </g>
+  <path d="M20 36.6h6.2l2.7 4 3.6-8.6 3.3 7.4 1.7-2.8H44" stroke="#04946D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="49.5" cy="15.5" r="3.2" fill="#06231D" fill-opacity="0.35"/>
+  <circle cx="49.5" cy="15.5" r="1.7" fill="#FFFFFF"/>
+</svg>

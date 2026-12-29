@@ -1,0 +1,354 @@
+import { BadgeCheck, Loader2, LogIn, LogOut, Monitor, Moon, RefreshCw, Sun, Trash2, WifiOff } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ChessComPanel } from '@/components/ChessComPanel';
+import { Segmented, Spinner } from '@/components/common';
+import { useAuth } from '@/context/AuthContext';
+import { useEngine } from '@/context/EngineContext';
+import { useGames } from '@/context/GamesContext';
+import { DEPTH_PRESETS, useSettings, type DepthSetting, type ThemeSetting } from '@/context/SettingsContext';
+import { useToast } from '@/context/ToastContext';
+import { authClient } from '@/lib/auth-client';
+import { cn, formatDate } from '@/lib/utils';
+
+function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={cn('relative h-6 w-11 shrink-0 cursor-pointer rounded-full border transition-colors', checked ? 'border-primary bg-primary' : 'border-line-2 bg-surface-3')}
+    >
+      <span className={cn('absolute top-0.5 h-4.5 w-4.5 rounded-full bg-white shadow transition-all', checked ? 'left-[22px]' : 'left-0.5')} />
+    </button>
+  );
+}
+
+function PrefRow({ title, description, children }: { title: string; description: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="grid gap-4 border-b border-line py-6 md:grid-cols-[280px_minmax(0,1fr)] md:items-start">
+      <div>
+        <h2 className="text-[14px] font-semibold text-ink">{title}</h2>
+        <p className="mt-1 text-[12px] leading-relaxed text-muted">{description}</p>
+      </div>
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+export default function SettingsPage() {
+  const { user, loading: authLoading, offline, refresh } = useAuth();
+  const { status: engineStatus, meta, error: engineError, retry, cache } = useEngine();
+  const { settings, resolvedTheme, update } = useSettings();
+  const { games, removeGame } = useGames();
+  const { toast } = useToast();
+  const navigate = useNavigate();
+
+  const [authMode, setAuthMode] = useState<'signup' | 'signin'>('signup');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [cacheCount, setCacheCount] = useState<number | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void cache.count().then((n) => {
+      if (active) setCacheCount(n);
+    });
+    return () => {
+      active = false;
+    };
+  }, [cache]);
+
+  const clearEvalCache = async () => {
+    setClearingCache(true);
+    try {
+      await cache.clear();
+      setCacheCount(0);
+      toast('Eval cache cleared', 'success');
+    } catch {
+      toast('Could not clear eval cache', 'error');
+    } finally {
+      setClearingCache(false);
+    }
+  };
+
+  const isGuest = !!user?.isAnonymous;
+
+  const submitAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    if (!email.trim() || password.length < 8) {
+      setAuthError('Enter a valid email and a password of at least 8 characters.');
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      if (authMode === 'signup') {
+        const res = await authClient.signUp.email({ email: email.trim(), password, name: name.trim() || 'Player' });
+        if (res.error) setAuthError(res.error.message || 'Could not create account.');
+        else {
+          toast('Account created — your history came with you', 'success');
+          setPassword('');
+          await refresh();
+        }
+      } else {
+        const res = await authClient.signIn.email({ email: email.trim(), password });
+        if (res.error) setAuthError(res.error.message || 'Could not sign in.');
+        else {
+          toast('Welcome back!', 'success');
+          setPassword('');
+          await refresh();
+        }
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Something went wrong.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const signOut = async () => {
+    try {
+      await authClient.signOut();
+      await refresh();
+      toast('Signed out — starting a fresh guest session', 'info');
+    } catch {
+      toast('Could not sign out', 'error');
+    }
+  };
+
+  const clearHistory = async () => {
+    setClearing(true);
+    try {
+      for (const g of games) await removeGame(g.id);
+      toast('History cleared', 'success');
+    } catch {
+      toast('Some games could not be deleted', 'error');
+    } finally {
+      setClearing(false);
+      setConfirmClear(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-[920px] px-4 pt-6 pb-12 sm:px-6 lg:px-8">
+      <div className="border-b border-line pb-4">
+        <h1 className="text-[24px] font-bold tracking-[-0.025em] text-ink">Settings</h1>
+        <p className="mt-1 text-[12.5px] text-muted">Appearance, engine preferences, Chess.com sync, and local account.</p>
+      </div>
+
+      {/* Appearance */}
+      <PrefRow
+        title="Appearance"
+        description={
+          settings.theme === 'system'
+            ? `Following your device preference (currently ${resolvedTheme}).`
+            : `Locked to ${settings.theme} mode.`
+        }
+      >
+        <Segmented<ThemeSetting>
+          className="w-full max-w-sm"
+          options={[
+            {
+              value: 'light',
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  <Sun size={13} /> Light
+                </span>
+              ),
+            },
+            {
+              value: 'dark',
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  <Moon size={13} /> Dark
+                </span>
+              ),
+            },
+            {
+              value: 'system',
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  <Monitor size={13} /> System
+                </span>
+              ),
+            },
+          ]}
+          value={settings.theme}
+          onChange={(v) => update({ theme: v })}
+        />
+      </PrefRow>
+
+      {/* Sound */}
+      <PrefRow title="Board sounds" description="Lichess standard acoustic wood sound theme for moves, captures, castling, and checks.">
+        <div className="flex items-center justify-between rounded-lg border border-line bg-bg-2 px-4 py-3">
+          <span className="text-[13px] font-medium text-ink">{settings.sound ? 'Enabled' : 'Muted'}</span>
+          <Toggle checked={settings.sound} onChange={(v) => update({ sound: v })} label="Toggle sounds" />
+        </div>
+      </PrefRow>
+
+      {/* Engine */}
+      <PrefRow title="Engine" description="Stockfish 19 runs directly in your browser Web Worker using your CPU cores.">
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-3 divide-x divide-line overflow-hidden rounded-lg border border-line bg-surface">
+            <div className="p-3">
+              <div className="text-[10px] font-semibold text-faint uppercase">Status</div>
+              <div className="mt-1 flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
+                <span className={cn('h-1.5 w-1.5 rounded-full', engineStatus === 'ready' ? 'bg-primary' : engineStatus === 'loading' ? 'bg-warn' : 'bg-danger')} />
+                {engineStatus === 'ready' ? 'Ready' : engineStatus === 'loading' ? 'Loading' : 'Error'}
+              </div>
+            </div>
+            <div className="p-3">
+              <div className="text-[10px] font-semibold text-faint uppercase">Threads</div>
+              <div className="mt-1 text-[12.5px] font-semibold text-ink">{meta ? (meta.multiThread ? `${meta.threads} threads` : '1 thread') : '—'}</div>
+            </div>
+            <div className="p-3">
+              <div className="text-[10px] font-semibold text-faint uppercase">Hash</div>
+              <div className="mt-1 text-[12.5px] font-semibold text-ink">{meta?.hashMb ?? 128} MB</div>
+            </div>
+          </div>
+
+          {engineStatus === 'error' && (
+            <div className="flex items-center justify-between rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-[12px] text-danger">
+              <span>{engineError ?? 'Engine failed to load.'}</span>
+              <button type="button" className="btn-soft px-2.5 py-1 text-[11px]" onClick={retry}>
+                <RefreshCw size={12} /> Retry
+              </button>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-bg-2 px-4 py-3">
+            <div>
+              <div className="text-[12.5px] font-semibold text-ink">Review depth</div>
+              <div className="text-[11px] text-muted">{DEPTH_PRESETS[settings.depth].hint}</div>
+            </div>
+            <Segmented
+              options={(Object.keys(DEPTH_PRESETS) as DepthSetting[]).map((k) => ({ value: k, label: DEPTH_PRESETS[k].label }))}
+              value={settings.depth}
+              onChange={(v) => update({ depth: v })}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-bg-2 px-4 py-3">
+            <div>
+              <div className="text-[12.5px] font-semibold text-ink">Eval cache</div>
+              <div className="text-[11px] text-muted">
+                {cacheCount === null
+                  ? 'Counting cached positions…'
+                  : `${cacheCount.toLocaleString()} cached position${cacheCount === 1 ? '' : 's'} (LRU, max 4,000 in IndexedDB)`}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn-soft px-3 py-1.5 text-[12px]"
+              onClick={() => void clearEvalCache()}
+              disabled={clearingCache || !cacheCount}
+            >
+              {clearingCache ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+              Clear cache
+            </button>
+          </div>
+        </div>
+      </PrefRow>
+
+      {/* Chess.com */}
+      <PrefRow title="Chess.com sync" description="Save your main username for automatic 24-hour sync. Additional usernames stay as guest lookups.">
+        <ChessComPanel compact onSelectGame={() => navigate('/analyze')} />
+      </PrefRow>
+
+      {/* Account */}
+      <PrefRow title="Account" description="Local Better Auth anonymous session stored in data/livechess.db.">
+        {authLoading ? (
+          <div className="flex items-center gap-2 text-[12px] text-muted">
+            <Spinner size={14} /> Connecting session…
+          </div>
+        ) : offline || !user ? (
+          <div className="flex items-center gap-2 rounded-lg border border-warn/30 bg-warn/5 px-3.5 py-2.5 text-[12px] text-warn">
+            <WifiOff size={14} /> Local server offline — start it to sync history.
+          </div>
+        ) : isGuest ? (
+          <div className="card p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold text-ink">Guest: {user.name}</span>
+              <Segmented
+                options={[
+                  { value: 'signup' as const, label: 'Create account' },
+                  { value: 'signin' as const, label: 'Sign in' },
+                ]}
+                value={authMode}
+                onChange={(v) => {
+                  setAuthMode(v);
+                  setAuthError(null);
+                }}
+              />
+            </div>
+            <form onSubmit={(e) => void submitAuth(e)} className="flex flex-col gap-2">
+              {authMode === 'signup' && <input id="auth-name" name="name" autoComplete="name" className="input" placeholder="Display name" value={name} onChange={(e) => setName(e.target.value)} />}
+              <input id="auth-email" name="email" autoComplete="email" className="input" type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              <input
+                id="auth-password"
+                name="password"
+                autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
+                className="input"
+                type="password"
+                placeholder={authMode === 'signup' ? 'Password (min 8 chars)' : 'Password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+              {authError && <div className="text-[12px] text-danger">{authError}</div>}
+              <button type="submit" className="btn-primary mt-1 self-start" disabled={authBusy}>
+                {authBusy ? <Loader2 size={14} className="animate-spin" /> : <LogIn size={14} />}
+                {authMode === 'signup' ? 'Save account & migrate history' : 'Sign in'}
+              </button>
+            </form>
+          </div>
+        ) : (
+          <div className="card flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="text-[12.5px]">
+              <div className="flex items-center gap-1.5 font-semibold text-ink">
+                <BadgeCheck size={15} className="text-primary" /> {user.name}
+              </div>
+              <div className="text-[11px] text-muted">
+                {user.email} {user.createdAt ? `· joined ${formatDate(new Date(user.createdAt).getTime())}` : ''}
+              </div>
+            </div>
+            <button type="button" className="btn-soft px-3 py-1.5 text-[12px]" onClick={() => void signOut()}>
+              <LogOut size={13} /> Sign out
+            </button>
+          </div>
+        )}
+      </PrefRow>
+
+      {/* Data */}
+      <PrefRow title="Local data" description={`${games.length} saved game${games.length === 1 ? '' : 's'} stored only on this PC.`}>
+        {confirmClear ? (
+          <div className="flex items-center gap-2">
+            <button type="button" className="btn-danger px-3 py-1.5 text-[12px]" onClick={() => void clearHistory()} disabled={clearing}>
+              {clearing ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />} Confirm delete all
+            </button>
+            <button type="button" className="btn-ghost px-3 py-1.5 text-[12px]" onClick={() => setConfirmClear(false)}>
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <button type="button" className="btn-soft px-3 py-1.5 text-[12px]" onClick={() => setConfirmClear(true)} disabled={games.length === 0}>
+            <Trash2 size={13} /> Clear history
+          </button>
+        )}
+      </PrefRow>
+
+      <div className="pt-6 text-[11.5px] leading-relaxed text-faint">
+        Live Chess · Stockfish 19 (GPL-3.0), chess.js (BSD), cburnett pieces &amp; standard wood sound theme via lichess-org/lila (AGPL-3.0), Better Auth, SQLite.
+      </div>
+    </div>
+  );
+}
