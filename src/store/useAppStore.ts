@@ -34,8 +34,8 @@ const DEFAULT_SETTINGS: Settings = {
   lastBandId: DEFAULT_BAND_ID,
   botDepth: 14,
   voiceEnabled: false,
-  voiceId: 'am_michael',
-  voiceAutoSpeak: false,
+  voiceId: 'af_heart',
+  voiceAutoSpeak: true,
 };
 
 function getSystemTheme(): 'light' | 'dark' {

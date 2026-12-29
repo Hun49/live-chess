@@ -84,8 +84,9 @@ export default function SettingsPage() {
         setVoicePct(pct);
         setVoiceStatus(msg);
       });
-      await speakCoachText('Knight takes b5, check! Great tactical sacrifice — let us climb past 1000 together.', {
+      await speakCoachText('Whoa, brilliant move! Knight takes b5, check — what a tactical shot!', {
         voiceId: settings.voiceId,
+        reactionKey: 'brilliant',
       });
       const cnt = await getVoiceCacheCount();
       setVoiceCacheCount(cnt);
@@ -261,14 +262,17 @@ export default function SettingsPage() {
                 >
                   {COACH_VOICES.map((v) => (
                     <option key={v.id} value={v.id}>
-                      {v.label} · {v.accent}
+                      {v.label} · {v.accent} (Grade {v.grade})
                     </option>
                   ))}
                 </select>
               </div>
 
               <div className="flex items-center justify-between rounded-lg border border-line bg-bg-2 px-4 py-3">
-                <span className="text-[12.5px] font-medium text-ink">Auto-speak new Coach messages</span>
+                <div>
+                  <div className="text-[12.5px] font-medium text-ink">Smart coach auto-speak</div>
+                  <div className="text-[11px] text-muted">Speaks only key coaching moments (brilliant, mistakes, tactics, openings &amp; drill results) — never narrates UI text.</div>
+                </div>
                 <Toggle checked={settings.voiceAutoSpeak} onChange={(v) => update({ voiceAutoSpeak: v })} label="Toggle auto-speak" />
               </div>
 

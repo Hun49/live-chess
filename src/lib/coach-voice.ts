@@ -1,19 +1,23 @@
 const TTS_DB_NAME = 'livechess-tts-cache';
 const TTS_STORE = 'audio';
-const MAX_TTS_ENTRIES = 200;
+const MAX_TTS_ENTRIES = 220;
 
 export interface VoiceOption {
   id: string;
   label: string;
   accent: string;
+  grade: string;
 }
 
+/** Top-graded Kokoro-82M v1.0 voices only (omits low-graded voices like am_adam F+). */
 export const COACH_VOICES: VoiceOption[] = [
-  { id: 'am_michael', label: 'Michael', accent: 'US · Warm Coach' },
-  { id: 'am_adam', label: 'Adam', accent: 'US · Calm' },
-  { id: 'af_heart', label: 'Heart', accent: 'US · Natural' },
-  { id: 'bm_george', label: 'George', accent: 'UK · Classic' },
-  { id: 'bf_emma', label: 'Emma', accent: 'UK · Clear' },
+  { id: 'af_heart', label: 'Heart', accent: 'US · Warm Natural', grade: 'A' },
+  { id: 'af_bella', label: 'Bella', accent: 'US · Expressive', grade: 'A-' },
+  { id: 'bf_emma', label: 'Emma', accent: 'UK · Crisp Coach', grade: 'B-' },
+  { id: 'am_michael', label: 'Michael', accent: 'US · Male Coach', grade: 'C+' },
+  { id: 'am_fenrir', label: 'Fenrir', accent: 'US · Energetic', grade: 'C+' },
+  { id: 'bm_george', label: 'George', accent: 'UK · Classic', grade: 'C' },
+  { id: 'bm_fable', label: 'Fable', accent: 'UK · Storyteller', grade: 'C' },
 ];
 
 const PIECE_WORDS: Record<string, string> = {
@@ -24,14 +28,37 @@ const PIECE_WORDS: Record<string, string> = {
   N: 'Knight',
 };
 
+const RANK_WORDS: Record<string, string> = {
+  '1': '1',
+  '2': '2',
+  '3': '3',
+  '4': '4',
+  '5': '5',
+  '6': '6',
+  '7': '7',
+  '8': '8',
+};
+
+/** Speak squares crisply ("b5", "f7") while keeping normal words intact. */
+function speakSquare(sq: string): string {
+  const f = sq[0]?.toUpperCase() ?? '';
+  const r = RANK_WORDS[sq[1]] ?? sq[1] ?? '';
+  // Phonetic nudge so Kokoro doesn't swallow "a4" / "e4" / "b5"
+  return `${f === 'A' ? 'ay' : f}-${r}`;
+}
+
 /**
  * Convert chess SAN notation, castling, promotions, and symbols into natural
  * spoken English so TTS sounds like a real chess coach instead of spelling letters.
  */
 export function sanitizeChessTextForSpeech(input: string): string {
   let out = input;
-  // Strip noisy punctuation badges
+  // Strip noisy punctuation badges & parenthetical technical suffixes
   out = out.replace(/!!/g, '').replace(/\?!/g, '').replace(/\?\?/g, '').replace(/★/g, '');
+  out = out.replace(/\s*\(lost\s*~?\d+%\s*win chance\)/gi, '');
+  out = out.replace(/\s*\(dropped\s*~?\d+%\s*win chance\)/gi, '');
+  out = out.replace(/\s*\(d\d+\)/gi, '');
+  out = out.replace(/~/g, 'about ');
   // Castling first
   out = out.replace(/\bO-O-O\b/g, 'castles queenside').replace(/\bO-O\b/g, 'castles kingside');
   // Evaluations like +2.4, -1.8, +M3
@@ -46,21 +73,23 @@ export function sanitizeChessTextForSpeech(input: string): string {
     const cStr = cap ? ' takes' : ' to';
     const promoStr = promo ? ` promotes to ${PIECE_WORDS[promo[1]] ?? promo[1]}` : '';
     const chkStr = chk === '#' ? ', checkmate' : chk === '+' ? ', check' : '';
-    return `${pName}${dStr}${cStr} ${sq}${promoStr}${chkStr}`;
+    return `${pName}${dStr}${cStr} ${speakSquare(sq)}${promoStr}${chkStr}`;
   });
   // Pawn captures like exd5+, cxb5, e8=Q#
   out = out.replace(/\b([a-h])x([a-h][1-8])(=[QRBN])?([+#]?)/g, (_, f, sq, promo, chk) => {
     const promoStr = promo ? ` promotes to ${PIECE_WORDS[promo[1]] ?? promo[1]}` : '';
     const chkStr = chk === '#' ? ', checkmate' : chk === '+' ? ', check' : '';
-    return `${f} takes ${sq}${promoStr}${chkStr}`;
+    return `${f === 'a' ? 'ay' : f} takes ${speakSquare(sq)}${promoStr}${chkStr}`;
   });
   out = out.replace(/\b([a-h][1-8])=([QRBN])([+#]?)/g, (_, sq, piece, chk) => {
     const chkStr = chk === '#' ? ', checkmate' : chk === '+' ? ', check' : '';
-    return `${sq} promotes to ${PIECE_WORDS[piece] ?? piece}${chkStr}`;
+    return `${speakSquare(sq)} promotes to ${PIECE_WORDS[piece] ?? piece}${chkStr}`;
   });
+  // Standalone square mentions like "f7 square" or "on b5"
+  out = out.replace(/\b(on|to|at|from|toward)\s+([a-h][1-8])\b/gi, (_, prep, sq) => `${prep} ${speakSquare(sq)}`);
   // Clean remaining symbols
   out = out.replace(/#/g, ', checkmate').replace(/([a-h][1-8])\+/g, '$1, check');
-  out = out.replace(/\s{2,}/g, ' ').trim();
+  out = out.replace(/\s+—\s+/g, ', ').replace(/\s{2,}/g, ' ').trim();
   return out;
 }
 
@@ -159,11 +188,12 @@ export async function clearVoiceCache(): Promise<void> {
   }
 }
 
-// ---------- Kokoro-82M Lazy Loader ----------
+// ---------- Kokoro-82M Lazy Loader + Cancellation Sequence ----------
 let ttsInstance: any = null;
 let ttsLoadPromise: Promise<any> | null = null;
 let activeAudio: HTMLAudioElement | null = null;
 let activeObjectUrl: string | null = null;
+let speechSeq = 0;
 
 export type TtsProgressCb = (pct: number, status: string) => void;
 
@@ -177,6 +207,7 @@ export async function ensureKokoroLoaded(onProgress?: TtsProgressCb): Promise<an
     const device = hasWebGpu ? 'webgpu' : 'wasm';
     onProgress?.(10, `Downloading Kokoro-82M (${device.toUpperCase()})…`);
     const tts = await mod.KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
+      // Highest fidelity fp32 on WebGPU; compact q8 on CPU WASM for fast synthesis
       dtype: hasWebGpu ? 'fp32' : 'q8',
       device,
       progress_callback: (info: any) => {
@@ -200,6 +231,7 @@ export function isKokoroReady(): boolean {
 }
 
 export function stopCoachSpeech(): void {
+  speechSeq += 1;
   if (activeAudio) {
     activeAudio.pause();
     activeAudio = null;
@@ -210,33 +242,35 @@ export function stopCoachSpeech(): void {
   }
 }
 
-function playBlob(blob: Blob): Promise<void> {
-  stopCoachSpeech();
+function playBlob(blob: Blob, mySeq: number): Promise<void> {
+  if (mySeq !== speechSeq) return Promise.resolve();
+  if (activeAudio) {
+    activeAudio.pause();
+    activeAudio = null;
+  }
+  if (activeObjectUrl) {
+    URL.revokeObjectURL(activeObjectUrl);
+    activeObjectUrl = null;
+  }
   return new Promise((resolve) => {
     const url = URL.createObjectURL(blob);
     activeObjectUrl = url;
     const audio = new Audio(url);
     activeAudio = audio;
-    audio.onended = () => {
-      stopCoachSpeech();
+    const done = () => {
+      if (activeAudio === audio) activeAudio = null;
+      if (activeObjectUrl === url) {
+        URL.revokeObjectURL(url);
+        activeObjectUrl = null;
+      }
       resolve();
     };
-    audio.onerror = () => {
-      stopCoachSpeech();
-      resolve();
-    };
-    void audio.play().catch(() => {
-      stopCoachSpeech();
-      resolve();
-    });
+    audio.onended = done;
+    audio.onerror = done;
+    void audio.play().catch(done);
   });
 }
 
-/**
- * Optional static override hook: if you drop ElevenLabs clips listed in
- * `/voice/manifest.json` (`{ "brilliant": "/voice/brilliant.mp3" }`), they
- * play immediately without running TTS inference.
- */
 let voiceManifest: Record<string, string> | null = null;
 let manifestFetched = false;
 async function checkManifestOverride(reactionKey?: string): Promise<string | null> {
@@ -253,37 +287,48 @@ async function checkManifestOverride(reactionKey?: string): Promise<string | nul
   return voiceManifest?.[reactionKey] ?? null;
 }
 
-/** Speak any coach message via Kokoro-82M (cached forever in IndexedDB). */
+/** Speak a coach line via Kokoro-82M (cached forever in IndexedDB, cancels stale calls). */
 export async function speakCoachText(
   text: string,
-  opts: { voiceId?: string; reactionKey?: string; onProgress?: TtsProgressCb } = {},
+  opts: { voiceId?: string; reactionKey?: string; speed?: number; onProgress?: TtsProgressCb } = {},
 ): Promise<boolean> {
-  const voiceId = opts.voiceId ?? 'am_michael';
+  const voiceId = opts.voiceId ?? 'af_heart';
+  const speed = opts.speed ?? 1.03;
+  stopCoachSpeech();
+  const mySeq = speechSeq;
+
   const overrideUrl = await checkManifestOverride(opts.reactionKey);
+  if (mySeq !== speechSeq) return false;
   if (overrideUrl) {
-    stopCoachSpeech();
     return new Promise((resolve) => {
       const audio = new Audio(overrideUrl);
       activeAudio = audio;
-      audio.onended = () => { activeAudio = null; resolve(true); };
-      audio.onerror = () => { activeAudio = null; resolve(false); };
-      void audio.play().catch(() => resolve(false));
+      const done = (ok: boolean) => {
+        if (activeAudio === audio) activeAudio = null;
+        resolve(ok);
+      };
+      audio.onended = () => done(true);
+      audio.onerror = () => done(false);
+      void audio.play().catch(() => done(false));
     });
   }
 
   const spoken = sanitizeChessTextForSpeech(text);
   if (!spoken) return false;
-  const cacheKey = `${voiceId}|${spoken}`;
+  const cacheKey = `${voiceId}|s${speed}|${spoken}`;
   const cached = await getCachedClip(cacheKey);
+  if (mySeq !== speechSeq) return false;
   if (cached) {
-    await playBlob(cached);
+    await playBlob(cached, mySeq);
     return true;
   }
 
   const tts = await ensureKokoroLoaded(opts.onProgress);
-  const audio = await tts.generate(spoken, { voice: voiceId });
+  if (mySeq !== speechSeq) return false;
+  const audio = await tts.generate(spoken, { voice: voiceId, speed });
+  if (mySeq !== speechSeq) return false;
   const blob: Blob = typeof audio?.toBlob === 'function' ? audio.toBlob() : new Blob([audio.audio], { type: 'audio/wav' });
   void putCachedClip(cacheKey, blob);
-  await playBlob(blob);
+  await playBlob(blob, mySeq);
   return true;
 }

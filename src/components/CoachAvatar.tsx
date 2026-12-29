@@ -1,4 +1,4 @@
-import { Loader2, Square, Volume2 } from 'lucide-react';
+import { Square, Volume2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useSettings } from '@/context/SettingsContext';
 import { speakCoachText, stopCoachSpeech } from '@/lib/coach-voice';
@@ -9,6 +9,12 @@ export type CoachMood = 'idle' | 'thinking' | 'happy' | 'brilliant' | 'warning' 
 interface CoachAvatarProps {
   mood: CoachMood;
   message: string;
+  /** Optional conversational line spoken by the coach (falls back to `message` on manual click). */
+  spokenText?: string | null;
+  /** Only auto-speak when true (never narrates passive UI / Overview / catalog text). */
+  autoSpeak?: boolean;
+  /** Change this key when a genuinely new coaching moment happens. */
+  speakKey?: string | number | null;
   sublabel?: string;
   size?: 'sm' | 'md' | 'lg';
   flat?: boolean;
@@ -62,12 +68,27 @@ function preloadCoachSprites() {
   }
 }
 
-export function CoachAvatar({ mood, message, sublabel = 'Coach', size = 'md', flat = false, className }: CoachAvatarProps) {
+export function CoachAvatar({
+  mood,
+  message,
+  spokenText,
+  autoSpeak = false,
+  speakKey,
+  sublabel = 'Coach',
+  size = 'md',
+  flat = false,
+  className,
+}: CoachAvatarProps) {
   preloadCoachSprites();
   const { settings } = useSettings();
   const [speaking, setSpeaking] = useState(false);
-  const lastSpokenRef = useRef('');
+  const lastKeyRef = useRef<string | number | null>(null);
   const src = SPRITES[mood];
+
+  // Cancel any in-flight coach voice on unmount
+  useEffect(() => {
+    return () => stopCoachSpeech();
+  }, []);
 
   const handleSpeak = async () => {
     if (speaking) {
@@ -75,9 +96,11 @@ export function CoachAvatar({ mood, message, sublabel = 'Coach', size = 'md', fl
       setSpeaking(false);
       return;
     }
+    const line = spokenText || message;
+    if (!line) return;
     setSpeaking(true);
     try {
-      await speakCoachText(message, {
+      await speakCoachText(line, {
         voiceId: settings.voiceId,
         reactionKey: mood === 'brilliant' || mood === 'pass' || mood === 'mistake' ? mood : undefined,
       });
@@ -88,24 +111,35 @@ export function CoachAvatar({ mood, message, sublabel = 'Coach', size = 'md', fl
     }
   };
 
+  // Smart contextual auto-speak: ONLY speaks when `autoSpeak` is explicitly opted in,
+  // `spokenText` is non-null, and `speakKey` represents a new coaching event.
+  // Debounced so stepping rapidly with arrow keys only speaks where you pause!
   useEffect(() => {
     if (!settings.voiceEnabled || !settings.voiceAutoSpeak) return;
-    if (!message || message === lastSpokenRef.current) return;
-    lastSpokenRef.current = message;
+    if (!autoSpeak || !spokenText) return;
+    const key = speakKey ?? spokenText;
+    if (key === lastKeyRef.current) return;
+    lastKeyRef.current = key;
+
     let alive = true;
-    setSpeaking(true);
-    void speakCoachText(message, {
-      voiceId: settings.voiceId,
-      reactionKey: mood === 'brilliant' || mood === 'pass' || mood === 'mistake' ? mood : undefined,
-    })
-      .catch(() => undefined)
-      .finally(() => {
-        if (alive) setSpeaking(false);
-      });
+    const timer = setTimeout(() => {
+      if (!alive) return;
+      setSpeaking(true);
+      void speakCoachText(spokenText, {
+        voiceId: settings.voiceId,
+        reactionKey: mood === 'brilliant' || mood === 'pass' || mood === 'mistake' ? mood : undefined,
+      })
+        .catch(() => undefined)
+        .finally(() => {
+          if (alive) setSpeaking(false);
+        });
+    }, 280);
+
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
-  }, [message, mood, settings.voiceEnabled, settings.voiceAutoSpeak, settings.voiceId]);
+  }, [autoSpeak, spokenText, speakKey, mood, settings.voiceEnabled, settings.voiceAutoSpeak, settings.voiceId]);
 
   return (
     <div className={cn('flex items-start gap-3', className)}>
@@ -156,5 +190,3 @@ export function CoachAvatar({ mood, message, sublabel = 'Coach', size = 'md', fl
     </div>
   );
 }
-
-export { Loader2 };

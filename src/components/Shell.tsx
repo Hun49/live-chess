@@ -18,6 +18,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { useEngine } from '@/context/EngineContext';
 import { useSettings, type ThemeSetting } from '@/context/SettingsContext';
+import { stopCoachSpeech } from '@/lib/coach-voice';
 import { preloadSounds, unlockAudio } from '@/lib/sounds';
 import { cn } from '@/lib/utils';
 import { Logo, LogoMark } from './Logo';
@@ -89,6 +90,7 @@ export function Shell() {
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
+    stopCoachSpeech();
   }, [location.pathname]);
 
   useEffect(() => {

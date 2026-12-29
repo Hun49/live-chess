@@ -34,6 +34,7 @@ import { useSettings } from '@/context/SettingsContext';
 import { useToast } from '@/context/ToastContext';
 import { analyzeGame, loadPgn, terminalScore, type GameSummary, type ParsedGame } from '@/engine/analysis';
 import { computeThreatRadar, explainMoveCoach, kingsInCheckSquare, legalDests, pvLineText, pvToSan, uciToSan } from '@/engine/chess-utils';
+import { buildAnalysisSpokenLine } from '@/engine/coach-script';
 import { evalText, formatScore, scoreWinPercent } from '@/engine/metrics';
 import type { EvalResult } from '@/engine/types';
 import { api, type ChessComProfile } from '@/lib/api';
@@ -636,6 +637,33 @@ export default function AnalyzePage() {
     });
   }, [retryState, moveInfo, currentStep, analysis]);
 
+  const coachSpoken = useMemo(() => {
+    if (!loaded || loaded.mode !== 'game' || reviewing) return null;
+    if (!moveInfo || !currentStep) {
+      // Speak summary ONCE when full review completes (never while scanning)
+      if (analysis && !refining && currentPly === 0) {
+        const myAcc = playerSide === 'w' ? analysis.accuracy.w : playerSide === 'b' ? analysis.accuracy.b : null;
+        return myAcc !== null
+          ? `Review's ready! You averaged ${Math.round(myAcc)} percent. Let's look at the key moments.`
+          : `Review's ready! White averaged ${Math.round(analysis.accuracy.w)} percent and Black ${Math.round(analysis.accuracy.b)}.`;
+      }
+      return null;
+    }
+    const isUserMove = playerSide === 'w' || playerSide === 'b' ? moveInfo.color === playerSide : true;
+    return buildAnalysisSpokenLine({
+      ply: moveInfo.ply,
+      fenBefore: currentStep.fenBefore,
+      san: moveInfo.san,
+      bestMoveSan: moveInfo.bestMoveSan,
+      classification: moveInfo.classification,
+      isUserMove,
+      retryStatus: retryState?.status ?? null,
+      lastRetryPlayed: retryState?.lastPlayed,
+    });
+  }, [loaded, reviewing, refining, moveInfo, currentStep, analysis, currentPly, playerSide, retryState]);
+
+  const coachSpeakKey = retryState ? `retry-${currentPly}-${retryState.status}-${retryState.lastPlayed ?? ''}` : moveInfo ? `ply-${currentPly}-${moveInfo.classification}` : analysis && !refining ? `summary-${savedId ?? loaded?.mode}-${Math.round(analysis.accuracy.w)}` : null;
+
   const getRetryDests = useCallback(
     (from: string) => {
       if (!retrying || !currentStep) return [];
@@ -1104,7 +1132,14 @@ export default function AnalyzePage() {
           {/* Interactive Coach card */}
           {loaded.mode === 'game' && (
             <div className="border-b border-line bg-bg-2/50 px-3.5 py-3">
-              <CoachAvatar mood={coachMood} message={coachMessage} sublabel={analysis ? `Coach · Depth ${analysis.depth}` : 'Game Review Coach'} />
+              <CoachAvatar
+                mood={coachMood}
+                message={coachMessage}
+                spokenText={coachSpoken}
+                autoSpeak
+                speakKey={coachSpeakKey}
+                sublabel={analysis ? `Coach · Depth ${analysis.depth}` : 'Game Review Coach'}
+              />
               {moveInfo && (isErrorMove || moveInfo.classification === 'inaccuracy') && moveInfo.bestMoveUci && moveInfo.bestMoveUci !== moveInfo.uci && (
                 <div className="mt-2.5 flex flex-wrap gap-2 pl-[76px] sm:pl-[84px]">
                   {!retrying ? (

@@ -11,6 +11,7 @@ import { useEngine } from '@/context/EngineContext';
 import { useToast } from '@/context/ToastContext';
 import starterDrillsData from '@/data/starter-drills.json';
 import { computeThreatRadar, legalDests, pvLineText, pvToSan, uciToSan } from '@/engine/chess-utils';
+import { buildDrillSpokenLine } from '@/engine/coach-script';
 import { formatScore } from '@/engine/metrics';
 import type { EvalResult } from '@/engine/types';
 import { api, type BlunderDrillItem, type DrillCategory } from '@/lib/api';
@@ -402,6 +403,20 @@ export default function DrillsPage() {
                 : `You played ${activeMy.playedSan} (${activeMy.classification}, -${Math.round(activeMy.winLoss)}%). Find the stronger move for ${activeMy.color === 'w' ? 'White' : 'Black'}!`
           : '';
 
+  const coachSpoken = useMemo(() => {
+    if (exploreMode || !active) return null;
+    if (sprint?.done) return buildDrillSpokenLine({ status: 'solving', sprintDone: true });
+    if (status === 'solving') return null; // never narrate the drill prompt on page load
+    return buildDrillSpokenLine({
+      status,
+      bestSan: active.bestSan,
+      theme: activeStarter?.theme ?? activeMy?.category,
+      seed: active.id.charCodeAt(active.id.length - 1),
+    });
+  }, [exploreMode, active, sprint?.done, status, activeStarter?.theme, activeMy?.category]);
+
+  const coachSpeakKey = sprint?.done ? 'sprint-done' : active && status !== 'solving' ? `${active.id}-${status}-${lastWrongSan ?? ''}` : null;
+
   if (tab === 'my' && (offline || !user)) {
     return (
       <div className="page">
@@ -471,6 +486,9 @@ export default function DrillsPage() {
               flat
               mood={coachMood}
               message={coachMessage}
+              spokenText={coachSpoken}
+              autoSpeak
+              speakKey={coachSpeakKey}
               sublabel={tab === 'starter' ? 'Starter Pack · Pattern Coach' : 'Blunder Gym · Woodpecker Coach'}
               className="max-w-2xl flex-1"
             />

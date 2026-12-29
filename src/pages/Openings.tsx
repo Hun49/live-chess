@@ -31,6 +31,7 @@ import { useEngine } from '@/context/EngineContext';
 import { useToast } from '@/context/ToastContext';
 import { ELO_BANDS, FULL_STRENGTH_BAND } from '@/engine/bot';
 import { kingsInCheckSquare, legalDests, soundForMove, uciToSan } from '@/engine/chess-utils';
+import { buildOpeningSpokenLine } from '@/engine/coach-script';
 import { formatScore } from '@/engine/metrics';
 import { api, type OpeningProgressItem } from '@/lib/api';
 import {
@@ -79,6 +80,7 @@ export default function OpeningsPage() {
   const [quizComplete, setQuizComplete] = useState(false);
   const [coachMood, setCoachMood] = useState<CoachMood>('idle');
   const [coachMessage, setCoachMessage] = useState('Pick an opening to learn the key moves, then drill it in Quiz mode until it feels automatic.');
+  const [coachSpoken, setCoachSpoken] = useState<{ text: string | null; key: string } | null>(null);
   const [fxSquare, setFxSquare] = useState<{ square: string; kind: 'brilliant' | 'book' | 'best' | 'error'; nonce: number } | null>(null);
   const [sfBusy, setSfBusy] = useState(false);
   const [bossBandId, setBossBandId] = useState<string>('1000-1100');
@@ -167,6 +169,7 @@ export default function OpeningsPage() {
     setQuizComplete(false);
     setFxSquare(null);
     setPendingPromotion(null);
+    setCoachSpoken(null);
     if (nextMode === 'learn') {
       setCoachMood('idle');
       setCoachMessage(`Guided Learn: play the highlighted move on the board (or step with Next) for ${line.name}.`);
@@ -187,6 +190,10 @@ export default function OpeningsPage() {
           ? `Flawless! ${activeLine.name} nailed cleanly! Ready to test it in a real Boss Match?`
           : `Line complete! You finished ${activeLine.name}. Drill again cleanly to hit 3/3 mastery, or launch a Boss Match below.`,
       );
+      setCoachSpoken({
+        text: buildOpeningSpokenLine({ mode: 'quiz', event: passedCleanly ? 'mastered' : 'complete', branch: activeLine.branch, seed: Date.now() }),
+        key: `quiz-done-${activeLine.key}-${Date.now()}`,
+      });
       playSound(passedCleanly ? 'brilliant' : 'end', { gain: 0.9 });
       if (user) {
         void api
@@ -279,10 +286,15 @@ export default function OpeningsPage() {
           } else {
             setCoachMood('pass');
             setCoachMessage(`Great! You walked through ${activeLine.name}. Switch to Quiz to lock it in, or start a Boss Match!`);
+            setCoachSpoken({
+              text: buildOpeningSpokenLine({ mode: 'learn', event: 'complete', branch: activeLine.branch }),
+              key: `learn-done-${activeLine.key}`,
+            });
           }
         } else if (mode === 'quiz') {
           setCoachMood('happy');
           setCoachMessage(`Spot on! ${playedSan} is exact. ${describeOpeningMove(nextStep.fenBefore, playedSan)}`);
+          setCoachSpoken(null);
         }
       } else {
         playSound('illegal');
@@ -297,6 +309,10 @@ export default function OpeningsPage() {
             ? `In this line, follow the arrow: play ${nextStep.san}.`
             : `Not ${activeLine.branch} theory — you played ${playedSan}. Try another move or tap Hint!`,
         );
+        setCoachSpoken({
+          text: buildOpeningSpokenLine({ mode, event: 'wrong', san: playedSan, seed: ply + playedSan.length }),
+          key: `wrong-${ply}-${playedSan}-${Date.now()}`,
+        });
         if (errTimerRef.current) clearTimeout(errTimerRef.current);
         errTimerRef.current = setTimeout(() => setFxSquare(null), 650);
       }
@@ -325,16 +341,26 @@ export default function OpeningsPage() {
     if (ply === 0) {
       setCoachMood('idle');
       setCoachMessage(`Start of ${activeLine.name}. Play ${steps[0]?.san ?? '—'} on the board (follow the arrow): ${steps[0] ? describeOpeningMove(steps[0].fenBefore, steps[0].san) : ''}`);
+      setCoachSpoken(null);
     } else if (ply >= steps.length) {
       setCoachMood('pass');
       setCoachMessage(`End of book line (${steps.length} plies). Try Quiz mode to test memory, or launch a Boss Match below!`);
+      setCoachSpoken({
+        text: buildOpeningSpokenLine({ mode: 'learn', event: 'complete', branch: activeLine.branch }),
+        key: `learn-end-${activeLine.key}`,
+      });
     } else {
       const prev = steps[ply - 1];
       const nxt = steps[ply];
+      const desc = describeOpeningMove(prev.fenBefore, prev.san);
       setCoachMood('happy');
       setCoachMessage(
-        `${Math.ceil(prev.ply / 2)}${prev.color === 'w' ? '.' : '...'} ${prev.san} — ${describeOpeningMove(prev.fenBefore, prev.san)} Next: ${nxt.san}.`,
+        `${Math.ceil(prev.ply / 2)}${prev.color === 'w' ? '.' : '...'} ${prev.san} — ${desc} Next: ${nxt.san}.`,
       );
+      setCoachSpoken({
+        text: buildOpeningSpokenLine({ mode: 'learn', event: 'step', san: prev.san, explanation: desc }),
+        key: `learn-step-${activeLine.key}-${ply}`,
+      });
     }
   }, [activeLine, mode, ply, steps]);
 
@@ -555,6 +581,10 @@ export default function OpeningsPage() {
                       setHintUsed(true);
                       setCoachMood('warning');
                       setCoachMessage(`Hint: try moving to ${nextStep?.to.toUpperCase()} (${nextStep?.san}).`);
+                      setCoachSpoken({
+                        text: buildOpeningSpokenLine({ mode: 'quiz', event: 'hint', san: nextStep?.san }),
+                        key: `hint-${activeLine.key}-${ply}`,
+                      });
                     }}
                   >
                     <Lightbulb size={14} className="text-brilliant" /> Hint
@@ -590,7 +620,15 @@ export default function OpeningsPage() {
           {/* Side panel */}
           <div className="flex flex-col gap-3 xl:sticky xl:top-[4.75rem]">
             <div className="card p-4">
-              <CoachAvatar flat mood={coachMood} message={coachMessage} sublabel={`Coach · ${activeLine.branch}`} />
+              <CoachAvatar
+                flat
+                mood={coachMood}
+                message={coachMessage}
+                spokenText={coachSpoken?.text ?? null}
+                autoSpeak
+                speakKey={coachSpoken?.key ?? null}
+                sublabel={`Coach · ${activeLine.branch}`}
+              />
               <div className="mt-3">
                 <div className="mb-1 flex items-center justify-between text-[10.5px] font-semibold text-faint">
                   <span>Line progress</span>
