@@ -68,11 +68,26 @@ export const auth = betterAuth({
     anonymous({
       generateName: () => GUEST_NAMES[Math.floor(Math.random() * GUEST_NAMES.length)],
       onLinkAccount: async ({ anonymousUser, newUser }) => {
-        // Keep the anonymous player's history when they upgrade to a real account.
+        // Keep all anonymous player data when upgrading to a real account.
         const oldId = (anonymousUser as any).user?.id ?? (anonymousUser as any).id;
         const newId = (newUser as any).user?.id ?? (newUser as any).id;
         if (oldId && newId && oldId !== newId) {
-          sqlite.prepare('UPDATE games SET user_id = ? WHERE user_id = ?').run(newId, oldId);
+          const tables = [
+            'games',
+            'chesscom_profiles',
+            'chesscom_archives',
+            'chesscom_games',
+            'opening_progress',
+            'blunder_drills',
+            'weakness_scans',
+          ];
+          for (const t of tables) {
+            try {
+              sqlite.prepare(`UPDATE OR IGNORE ${t} SET user_id = ? WHERE user_id = ?`).run(newId, oldId);
+            } catch {
+              /* table may not exist yet on first run */
+            }
+          }
         }
       },
     }),

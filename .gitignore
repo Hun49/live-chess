@@ -6,6 +6,8 @@ dist
 .vite
 .env
 .env.*
+.dev.vars
+.wrangler
 # Raw personal photos stay local (stylized sprites in public/coach/ are committed)
 public/assets
 # Large ~95 MB Stockfish WASM binaries stay local (wrappers & lite WASM are committed)

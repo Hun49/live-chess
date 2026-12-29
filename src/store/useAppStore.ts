@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { EvalCache } from '@/engine/cache';
-import { StockfishEngine, type EngineMeta } from '@/engine/engine';
+import { StockfishEngine, pickFlavor, type EngineMeta, type EnginePreference } from '@/engine/engine';
 import { DEFAULT_BAND_ID } from '@/engine/bot';
 import { api, type CreateGamePayload, type GameListItem, type SavedGame } from '@/lib/api';
 import { setSoundEnabled } from '@/lib/sounds';
@@ -20,6 +20,7 @@ export interface Settings {
   theme: ThemeSetting;
   lastBandId: string;
   botDepth: number;
+  engineMode: EnginePreference;
   voiceEnabled: boolean;
   voiceId: string;
   voiceAutoSpeak: boolean;
@@ -33,6 +34,7 @@ const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
   lastBandId: DEFAULT_BAND_ID,
   botDepth: 14,
+  engineMode: 'auto',
   voiceEnabled: false,
   voiceId: 'af_heart',
   voiceAutoSpeak: true,
@@ -111,7 +113,10 @@ let secondaryPromise: Promise<StockfishEngine | null> | null = null;
 let startPromise: Promise<EngineMeta> | null = null;
 
 function ensurePrimary(): StockfishEngine {
-  if (!engineSingleton) engineSingleton = new StockfishEngine();
+  if (!engineSingleton) {
+    const pref = useSettingsStore.getState().settings.engineMode ?? 'auto';
+    engineSingleton = new StockfishEngine(pickFlavor(pref));
+  }
   return engineSingleton;
 }
 

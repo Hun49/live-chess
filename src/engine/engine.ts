@@ -1,6 +1,7 @@
 import type { EngineLine, EngineScore, EvalOptions, EvalResult } from './types';
 
 export type EngineFlavor = 'full' | 'single' | 'lite';
+export type EnginePreference = 'auto' | 'full' | 'lite';
 
 const FLAVORS: Record<EngineFlavor, { js: string; threads: boolean }> = {
   full: { js: '/engine/stockfish-19.js', threads: true },
@@ -16,10 +17,25 @@ export interface EngineMeta {
   name: string;
 }
 
-/** Full NNUE + threads when the page is cross-origin isolated, else full single-threaded. */
-export function pickFlavor(): EngineFlavor {
+function isConstrainedDevice(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const conn = (navigator as any).connection;
+  if (conn?.saveData) return true;
+  if (conn?.effectiveType && /2g|3g/.test(conn.effectiveType)) return true;
+  const mem = (navigator as any).deviceMemory;
+  if (typeof mem === 'number' && mem <= 2) return true;
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  const narrow = window.innerWidth <= 768;
+  return coarse && narrow;
+}
+
+/** Auto-pick Lite (1.8 MB) on mobile/constrained connections; Full NNUE on desktop. */
+export function pickFlavor(pref: EnginePreference = 'auto'): EngineFlavor {
+  if (pref === 'lite') return 'lite';
   const isolated = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;
   const hasSAB = typeof SharedArrayBuffer !== 'undefined';
+  if (pref === 'full') return isolated && hasSAB ? 'full' : 'single';
+  if (isConstrainedDevice()) return 'lite';
   return isolated && hasSAB ? 'full' : 'single';
 }
 

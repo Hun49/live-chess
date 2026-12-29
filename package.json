@@ -11,6 +11,9 @@
     "build": "tsc --noEmit && vite build",
     "start": "tsx server/index.ts --prod",
     "typecheck": "tsc --noEmit",
+    "typecheck:worker": "tsc --noEmit -p tsconfig.worker.json",
+    "cf:migrate": "wrangler d1 migrations apply live-chess-db --remote",
+    "cf:deploy": "npm run build && wrangler deploy",
     "sounds": "node scripts/make-sounds.mjs",
     "icons": "node scripts/make-icons.mjs"
   },
@@ -22,6 +25,8 @@
     "chess.js": "^1.4.0",
     "hono": "^4.10.4",
     "kokoro-js": "^1.2.1",
+    "kysely": "^0.29.10",
+    "kysely-d1": "^0.4.0",
     "lucide-react": "^0.553.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
@@ -29,6 +34,7 @@
     "zustand": "^5.1.1"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261225.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^24.10.1",

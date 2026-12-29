@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useEngine } from '@/context/EngineContext';
 import { useGames } from '@/context/GamesContext';
 import { DEPTH_PRESETS, useSettings, type DepthSetting, type ThemeSetting } from '@/context/SettingsContext';
+import type { EnginePreference } from '@/engine/engine';
 import { useToast } from '@/context/ToastContext';
 import { authClient } from '@/lib/auth-client';
 import { COACH_VOICES, clearVoiceCache, ensureKokoroLoaded, getVoiceCacheCount, speakCoachText } from '@/lib/coach-voice';
@@ -331,6 +332,28 @@ export default function SettingsPage() {
               </button>
             </div>
           )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-bg-2 px-4 py-3">
+            <div>
+              <div className="text-[12.5px] font-semibold text-ink">Engine build</div>
+              <div className="text-[11px] text-muted">
+                Auto uses Lite (1.8 MB) on mobile and Full NNUE (94 MB) on desktop.
+                {meta ? ` Active: ${meta.flavor}` : ''}
+              </div>
+            </div>
+            <Segmented<EnginePreference>
+              options={[
+                { value: 'auto', label: 'Auto' },
+                { value: 'full', label: 'Full' },
+                { value: 'lite', label: 'Lite' },
+              ]}
+              value={settings.engineMode ?? 'auto'}
+              onChange={(v) => {
+                update({ engineMode: v });
+                retry();
+              }}
+            />
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-bg-2 px-4 py-3">
             <div>
