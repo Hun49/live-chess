@@ -341,9 +341,9 @@ export default function SetupPage() {
 
   return (
     <div className="page">
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
         {/* ---------- Board column ---------- */}
-        <div className="mx-auto w-full max-w-[660px]">
+        <div className="mx-auto w-full min-w-0 max-w-[660px]">
           <div className="mb-3 flex items-center justify-between gap-3">
             <div>
               <h2 className="text-[18px] font-bold tracking-[-0.02em] text-ink">Board editor</h2>
@@ -509,7 +509,7 @@ export default function SetupPage() {
         </div>
 
         {/* ---------- Inspector column ---------- */}
-        <div className="flex flex-col gap-3 lg:sticky lg:top-[4.25rem]">
+        <div className="flex min-w-0 flex-col gap-3 lg:sticky lg:top-[4.25rem]">
           {/* Mode & palette */}
           <div className="card p-4">
             <div className="mb-3 flex items-center justify-between">

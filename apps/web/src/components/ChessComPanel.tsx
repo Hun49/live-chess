@@ -37,7 +37,7 @@ export function ChessComPanel({ onSelectGame, compact = false }: ChessComPanelPr
     enabled: !!user,
     refetchInterval: (q) => {
       const profs = q.state.data?.profiles ?? [];
-      return profs.some((p) => p.username === activeUsername && !p.backfillDone) ? 5000 : false;
+      return profs.some((p) => p.username === activeUsername && !p.backfillDone) ? 60_000 : false;
     },
   });
 

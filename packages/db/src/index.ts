@@ -4,6 +4,20 @@ import { Kysely } from "kysely";
 import { D1Dialect } from "kysely-d1";
 
 export {
+  deleteAdminUser,
+  getAdminOverview,
+  grantAdminRole,
+  insertTelemetryEvent,
+  insertUserFeedback,
+  isUserAdmin,
+  listAdminChessComAccounts,
+  listAdminEvents,
+  listAdminFeedback,
+  listAdminUsers,
+  updateFeedbackStatus,
+} from "./admin.js";
+export type { TelemetryEventInput } from "./admin.js";
+export {
   deleteProfileD1,
   getPersonalExplorerD1,
   getRecentGamesBatchD1,

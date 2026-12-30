@@ -32,7 +32,11 @@ export function appSecurityHeaders() {
     if (!c.res.headers.has("Content-Security-Policy")) {
       c.header("Content-Security-Policy", CSP);
     }
-    if (c.req.path.startsWith("/api/") && !c.res.headers.has("Cache-Control")) {
+    if (
+      c.req.path.startsWith("/api/") &&
+      !c.req.path.startsWith("/api/tts-model/") &&
+      !c.res.headers.has("Cache-Control")
+    ) {
       c.header("Cache-Control", "no-store");
     }
   });

@@ -1,3 +1,5 @@
+import { feedbackInputSchema } from "@repo/shared";
+import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import {
   BarChart3,
   BookOpen,
@@ -5,45 +7,71 @@ import {
   House,
   LayoutGrid,
   LogIn,
+  Menu,
+  MessageSquarePlus,
   Monitor,
   Moon,
   ScanSearch,
+  Send,
   Settings as SettingsIcon,
   Sun,
   Swords,
   Target,
 } from "lucide-react";
-import { useEffect } from "react";
-import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useEngine } from "@/context/EngineContext";
 import { useSettings, type ThemeSetting } from "@/context/SettingsContext";
+import { useToast } from "@/context/ToastContext";
 import { stopCoachSpeech } from "@/lib/coach-voice";
 import { preloadSounds, unlockAudio } from "@/lib/sounds";
+import { submitUserFeedback, trackEvent } from "@/lib/telemetry";
 import { cn } from "@/lib/utils";
 import { Logo, LogoMark } from "./Logo";
-import { Spinner } from "./common";
+import { Modal, Spinner } from "./common";
 
 const NAV = [
-  { to: "/" as const, label: "Overview", mobileLabel: "Home", icon: House, exact: true },
-  {
-    to: "/analyze" as const,
-    label: "Analyze",
-    mobileLabel: "Analyze",
-    icon: ScanSearch,
-    exact: false,
-  },
-  { to: "/train" as const, label: "Train", mobileLabel: "Train", icon: Swords, exact: false },
-  { to: "/drills" as const, label: "Drills", mobileLabel: "Drills", icon: Target, exact: false },
+  { to: "/" as const, label: "Overview", icon: House, exact: true },
+  { to: "/analyze" as const, label: "Analyze", icon: ScanSearch, exact: false },
+  { to: "/train" as const, label: "Train", icon: Swords, exact: false },
+  { to: "/drills" as const, label: "Drills", icon: Target, exact: false },
+  { to: "/openings" as const, label: "Openings", icon: BookOpen, exact: false },
+  { to: "/setup" as const, label: "Setup", icon: LayoutGrid, exact: false },
+  { to: "/history" as const, label: "History", icon: Clock3, exact: false },
+];
+
+const MOBILE_PRIMARY = [
+  { to: "/" as const, label: "Home", icon: House, exact: true },
+  { to: "/analyze" as const, label: "Analyze", icon: ScanSearch, exact: false },
+  { to: "/train" as const, label: "Train", icon: Swords, exact: false },
+  { to: "/drills" as const, label: "Drills", icon: Target, exact: false },
+];
+
+const MOBILE_MORE = [
   {
     to: "/openings" as const,
     label: "Openings",
-    mobileLabel: "Open",
+    desc: "3,865 ECO lines & My Explorer",
     icon: BookOpen,
-    exact: false,
   },
-  { to: "/setup" as const, label: "Setup", mobileLabel: "Setup", icon: LayoutGrid, exact: false },
-  { to: "/history" as const, label: "History", mobileLabel: "Log", icon: Clock3, exact: false },
+  {
+    to: "/setup" as const,
+    label: "Board Editor",
+    desc: "Build custom FEN positions",
+    icon: LayoutGrid,
+  },
+  {
+    to: "/history" as const,
+    label: "History",
+    desc: "Sortable game & review ledger",
+    icon: Clock3,
+  },
+  {
+    to: "/settings" as const,
+    label: "Settings",
+    desc: "Theme, engine, voice & account",
+    icon: SettingsIcon,
+  },
 ];
 
 export function EnginePill({ compact = false }: { compact?: boolean }) {
@@ -111,10 +139,21 @@ export function Shell() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { settings, update } = useSettings();
+  const { toast } = useToast();
+
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [fbOpen, setFbOpen] = useState(false);
+  const [fbCat, setFbCat] = useState<"bug" | "ux" | "idea" | "general">("ux");
+  const [fbRating, setFbRating] = useState<number>(5);
+  const [fbMsg, setFbMsg] = useState("");
+  const [fbBusy, setFbBusy] = useState(false);
+  const [fbErr, setFbErr] = useState<string | null>(null);
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
     stopCoachSpeech();
+    setMoreOpen(false);
+    trackEvent("page_view", "view", { route: location.pathname });
   }, [location.pathname]);
 
   useEffect(() => {
@@ -133,6 +172,31 @@ export function Shell() {
     update({ theme: THEME_CYCLE[(idx + 1) % THEME_CYCLE.length] });
   };
 
+  const sendFeedback = async () => {
+    setFbErr(null);
+    const parsed = feedbackInputSchema.safeParse({
+      category: fbCat,
+      rating: fbRating,
+      message: fbMsg,
+      route: location.pathname,
+    });
+    if (!parsed.success) {
+      setFbErr(parsed.error.issues[0]?.message ?? "Write a quick message first.");
+      return;
+    }
+    setFbBusy(true);
+    try {
+      await submitUserFeedback(parsed.data);
+      toast("Thanks! Feedback sent to Live Chess.", "success");
+      setFbMsg("");
+      setFbOpen(false);
+    } catch {
+      setFbErr("Could not send feedback right now.");
+    } finally {
+      setFbBusy(false);
+    }
+  };
+
   const userName = user?.name ?? "Guest";
   const themeLabel =
     settings.theme === "system"
@@ -141,16 +205,18 @@ export function Shell() {
         ? "Theme: Dark"
         : "Theme: Light";
   const ThemeIcon = settings.theme === "system" ? Monitor : settings.theme === "dark" ? Moon : Sun;
+  const inMoreRoute = MOBILE_MORE.some((m) => location.pathname.startsWith(m.to));
 
   return (
-    <div className="min-h-dvh bg-bg text-ink">
+    <div className="min-h-dvh overflow-x-clip bg-bg text-ink">
+      {/* Compact native-feeling header */}
       <header
-        className="sticky top-0 z-40 border-b border-line bg-bg/95 pb-2.5 backdrop-blur-sm"
-        style={{ paddingTop: "calc(env(safe-area-inset-top) + 12px)" }}
+        className="sticky top-0 z-40 border-b border-line bg-bg/95 pb-2 backdrop-blur-sm lg:pb-2.5"
+        style={{ paddingTop: "calc(env(safe-area-inset-top) + 10px)" }}
       >
-        <div className="mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex h-11 max-w-[1440px] items-center justify-between gap-2 px-3.5 sm:px-6 lg:h-12 lg:px-8">
           <Link to="/" className="shrink-0" aria-label="Live Chess home">
-            <Logo size={28} subtitle={false} />
+            <Logo size={26} subtitle={false} />
           </Link>
 
           <nav
@@ -184,6 +250,15 @@ export function Shell() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setFbOpen(true)}
+              className="icon-btn"
+              aria-label="Send feedback"
+              title="Send feedback"
+            >
+              <MessageSquarePlus size={15} />
+            </button>
             <button
               type="button"
               onClick={cycleTheme}
@@ -224,16 +299,17 @@ export function Shell() {
         </div>
       </header>
 
-      <main className="min-h-[calc(100dvh-71px)] pb-[calc(72px+env(safe-area-inset-bottom))] lg:pb-12">
+      <main className="min-h-[calc(100dvh-64px)] pb-[calc(76px+env(safe-area-inset-bottom))] lg:pb-12">
         <Outlet />
       </main>
 
+      {/* Native 5-tab mobile bottom bar */}
       <nav
-        className="safe-bottom fixed inset-x-0 bottom-0 z-50 border-t border-line bg-bg/98 lg:hidden"
+        className="safe-bottom fixed inset-x-0 bottom-0 z-50 border-t border-line bg-bg/98 backdrop-blur-md lg:hidden"
         aria-label="Mobile navigation"
       >
-        <div className="mx-auto flex max-w-lg items-stretch justify-around px-1 pt-1 pb-1">
-          {NAV.map((item) => {
+        <div className="mx-auto grid max-w-md grid-cols-5 px-1 pt-1 pb-1">
+          {MOBILE_PRIMARY.map((item) => {
             const isActive = item.exact
               ? location.pathname === "/"
               : location.pathname.startsWith(item.to);
@@ -242,24 +318,153 @@ export function Shell() {
                 key={item.to}
                 to={item.to}
                 className={cn(
-                  "relative flex flex-1 cursor-pointer flex-col items-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[9.5px] font-medium transition-colors",
+                  "relative flex min-h-[48px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-medium transition-transform active:scale-95",
                   isActive ? "font-semibold text-ink" : "text-faint",
                 )}
               >
                 {isActive && (
-                  <span className="absolute -top-1 h-[2px] w-6 rounded-full bg-primary" />
+                  <span className="absolute top-0 h-[2px] w-7 rounded-full bg-primary" />
                 )}
                 <item.icon
-                  size={18}
-                  strokeWidth={isActive ? 2.2 : 1.7}
+                  size={20}
+                  strokeWidth={isActive ? 2.2 : 1.75}
                   className={isActive ? "text-primary" : undefined}
                 />
-                <span>{item.mobileLabel}</span>
+                <span>{item.label}</span>
               </Link>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setMoreOpen(true)}
+            className={cn(
+              "relative flex min-h-[48px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-medium transition-transform active:scale-95",
+              inMoreRoute || moreOpen ? "font-semibold text-ink" : "text-faint",
+            )}
+            aria-label="More navigation"
+          >
+            {(inMoreRoute || moreOpen) && (
+              <span className="absolute top-0 h-[2px] w-7 rounded-full bg-primary" />
+            )}
+            <Menu
+              size={20}
+              strokeWidth={inMoreRoute || moreOpen ? 2.2 : 1.75}
+              className={inMoreRoute || moreOpen ? "text-primary" : undefined}
+            />
+            <span>More</span>
+          </button>
         </div>
       </nav>
+
+      {/* Mobile "More" bottom sheet */}
+      <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="More">
+        <div className="flex flex-col gap-1.5">
+          {MOBILE_MORE.map((item) => {
+            const active = location.pathname.startsWith(item.to);
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                onClick={() => setMoreOpen(false)}
+                className={cn(
+                  "flex items-center gap-3 rounded-xl border px-3.5 py-3 transition-colors active:scale-[0.99]",
+                  active
+                    ? "border-primary/40 bg-primary/8 text-ink"
+                    : "border-line bg-bg-2 text-ink hover:bg-surface-2",
+                )}
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface text-primary">
+                  <item.icon size={18} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13.5px] font-semibold">{item.label}</div>
+                  <div className="truncate text-[11.5px] text-muted">{item.desc}</div>
+                </div>
+              </Link>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              setFbOpen(true);
+            }}
+            className="mt-1 flex cursor-pointer items-center gap-3 rounded-xl border border-line bg-bg-2 px-3.5 py-3 text-left text-ink transition-colors hover:bg-surface-2"
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface text-primary">
+              <MessageSquarePlus size={18} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-[13.5px] font-semibold">Send feedback</div>
+              <div className="truncate text-[11.5px] text-muted">
+                Report a bug or suggest a feature
+              </div>
+            </div>
+          </button>
+        </div>
+      </Modal>
+
+      {/* Live Feedback modal */}
+      <Modal open={fbOpen} onClose={() => setFbOpen(false)} title="Send feedback">
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-4 gap-1.5">
+            {(["bug", "ux", "idea", "general"] as const).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setFbCat(cat)}
+                className={cn(
+                  "cursor-pointer rounded-lg border px-2 py-1.5 text-[11.5px] font-semibold capitalize transition-colors",
+                  fbCat === cat
+                    ? "border-ink bg-ink text-bg"
+                    : "border-line bg-surface-2 text-muted hover:text-ink",
+                )}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center justify-between rounded-lg border border-line bg-bg-2 px-3 py-2">
+            <span className="text-xs text-muted">Experience rating</span>
+            <div className="flex gap-1">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setFbRating(n)}
+                  className={cn(
+                    "h-7 w-7 cursor-pointer rounded-md border text-xs font-bold transition-colors",
+                    n <= fbRating
+                      ? "border-primary bg-primary text-primary-ink"
+                      : "border-line bg-surface text-faint",
+                  )}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          </div>
+          <textarea
+            id="feedback-message"
+            name="feedback-message"
+            rows={4}
+            className="input resize-none"
+            placeholder="What worked well or felt broken?"
+            value={fbMsg}
+            onChange={(e) => setFbMsg(e.target.value)}
+          />
+          {fbErr && <div className="text-xs text-danger">{fbErr}</div>}
+          <button
+            type="button"
+            className="btn-primary w-full"
+            onClick={() => void sendFeedback()}
+            disabled={fbBusy}
+          >
+            {fbBusy ? <Spinner size={14} /> : <Send size={14} />}
+            Send feedback
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }

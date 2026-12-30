@@ -9,6 +9,7 @@ import {
 import { DEFAULT_BAND_ID } from "@/engine/bot";
 import { api, type CreateGamePayload, type GameListItem, type SavedGame } from "@/lib/api";
 import { setSoundEnabled } from "@/lib/sounds";
+import { trackEvent } from "@/lib/telemetry";
 
 export type DepthSetting = "fast" | "balanced" | "deep";
 export type ThemeSetting = "light" | "dark" | "system";
@@ -174,19 +175,61 @@ export const useEngineStore = create<EngineState>((set, get) => ({
   error: null,
   getAnalysisPool,
   init: () => {
+    const startedAt = performance.now();
+    const pref = useSettingsStore.getState().settings.engineMode ?? "auto";
     const eng = ensurePrimary();
     if (!get().engine) set({ engine: eng });
     if (startPromise) return;
     set({ status: "loading", error: null });
-    startPromise = eng.start();
-    startPromise
-      .then((m) => set({ meta: m, status: "ready", engine: eng }))
-      .catch((err: unknown) => {
-        set({
-          error: err instanceof Error ? err.message : "Could not load Stockfish",
-          status: "error",
+    startPromise = eng
+      .start()
+      .then((m) => {
+        set({ meta: m, status: "ready", engine: eng, error: null });
+        trackEvent("engine", "engine_ready", {
+          meta: {
+            flavor: m.flavor,
+            threads: m.threads,
+            ms: Math.round(performance.now() - startedAt),
+          },
         });
+        return m;
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : "Could not load Stockfish";
+        if (pref === "auto" && eng.flavor !== "lite") {
+          trackEvent("engine", "engine_fallback_lite", {
+            level: "warn",
+            meta: { from: eng.flavor, reason: msg },
+          });
+          eng.dispose();
+          const lite = new StockfishEngine("lite");
+          engineSingleton = lite;
+          set({ engine: lite, status: "loading", error: null });
+          return lite
+            .start()
+            .then((m) => {
+              set({ meta: m, status: "ready", engine: lite, error: null });
+              return m;
+            })
+            .catch((liteErr: unknown) => {
+              const lmsg =
+                liteErr instanceof Error ? liteErr.message : "Could not load Stockfish Lite";
+              set({ error: lmsg, status: "error" });
+              trackEvent("engine", "engine_error", {
+                level: "error",
+                meta: { flavor: "lite", reason: lmsg },
+              });
+              throw liteErr;
+            });
+        }
+        set({ error: msg, status: "error" });
+        trackEvent("engine", "engine_error", {
+          level: "error",
+          meta: { flavor: eng.flavor, reason: msg },
+        });
+        throw err;
       });
+    void startPromise.catch(() => undefined);
   },
   retry: () => {
     engineSingleton?.dispose();

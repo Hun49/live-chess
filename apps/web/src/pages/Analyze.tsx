@@ -975,7 +975,7 @@ export default function AnalyzePage() {
 
                   <div className="mt-4 flex flex-col-reverse items-stretch justify-between gap-3 sm:flex-row sm:items-center">
                     <span className="text-center text-[11px] text-faint sm:text-left">
-                      Runs locally · nothing leaves this PC
+                      Runs in your browser via Stockfish 19 WASM
                     </span>
                     <button
                       type="button"
@@ -1110,11 +1110,11 @@ export default function AnalyzePage() {
 
   return (
     <div className="page">
-      {/* Top toolbar */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
+      {/* Top toolbar — compact on mobile so the board stays above the fold */}
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2 sm:mb-3 sm:gap-3 sm:pb-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="truncate text-lg font-extrabold tracking-tight text-ink sm:text-xl">
+            <h2 className="truncate text-[15px] font-extrabold tracking-tight text-ink sm:text-xl">
               {loaded.mode === "game" ? loaded.title : "Position analysis"}
             </h2>
             {loaded.mode === "game" && loaded.game.result !== "*" && (

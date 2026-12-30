@@ -28,6 +28,9 @@
   "vars": {
     "ENVIRONMENT": "production",
   },
+  "observability": {
+    "enabled": true,
+  },
   "triggers": {
     "crons": ["*/15 * * * *"],
   },

@@ -209,10 +209,30 @@ let speechSeq = 0;
 
 export type TtsProgressCb = (pct: number, status: string) => void;
 
+const HF_KOKORO_PREFIX = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/";
+let fetchPatched = false;
+
+/** Route Kokoro-82M HuggingFace requests through our same-origin Worker proxy to prevent CORS/COEP errors. */
+function installKokoroFetchProxy(): void {
+  if (fetchPatched || typeof window === "undefined" || typeof window.fetch !== "function") return;
+  fetchPatched = true;
+  const origFetch = window.fetch.bind(window);
+  window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const urlStr =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (urlStr.startsWith(HF_KOKORO_PREFIX)) {
+      const rel = urlStr.slice(HF_KOKORO_PREFIX.length);
+      return origFetch(`/api/tts-model/${rel}`, { ...init, credentials: "same-origin" });
+    }
+    return origFetch(input, init);
+  };
+}
+
 export async function ensureKokoroLoaded(onProgress?: TtsProgressCb): Promise<any> {
   if (ttsInstance) return ttsInstance;
   if (ttsLoadPromise) return ttsLoadPromise;
   ttsLoadPromise = (async () => {
+    installKokoroFetchProxy();
     onProgress?.(5, "Loading voice runtime…");
     const mod = await import("kokoro-js");
     const hasWebGpu = typeof navigator !== "undefined" && "gpu" in navigator;

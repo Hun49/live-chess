@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "live-chess-admin",
+  "account_id": "7be15ff3754d5ce069e4358d52514684",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-08-04",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"],
+  },
+  "services": [
+    {
+      "binding": "API",
+      "service": "live-chess",
+    },
+  ],
+  "observability": {
+    "enabled": true,
+  },
+}

@@ -155,7 +155,8 @@ export class StockfishEngine {
         clearTimeout(timer);
         reject(new Error(msg));
       };
-      const timer = setTimeout(() => fail("Stockfish is taking too long to load"), 90_000);
+      const timeoutMs = this.flavor === "lite" ? 45_000 : 240_000;
+      const timer = setTimeout(() => fail("Stockfish is taking too long to load"), timeoutMs);
 
       try {
         this.worker = new Worker(FLAVORS[this.flavor].js);

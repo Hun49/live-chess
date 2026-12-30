@@ -1,5 +1,6 @@
 import { Loader2, X } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { CLASS_META, type MoveClass } from "@/engine/metrics";
 import { cn } from "@/lib/utils";
 
@@ -100,24 +101,26 @@ export function Modal({
   }, [open, onClose]);
 
   if (!open) return null;
-  return (
+  const node = (
     <div
-      className="fixed inset-0 z-[90] flex items-end justify-center bg-black/45 p-3 sm:items-center sm:p-6 dark:bg-black/70"
+      className="fixed inset-0 z-[100] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-6 dark:bg-black/75"
       onClick={onClose}
     >
       <div
         className={cn(
-          "animate-pop w-full rounded-xl border border-line-2 bg-surface shadow-2xl",
+          "animate-pop w-full rounded-t-2xl border border-line-2 bg-surface shadow-2xl sm:rounded-xl",
           maxWidth,
         )}
+        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-line-2 sm:hidden" />
         {title && (
           <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
             <h3 className="text-[14px] font-bold text-ink">{title}</h3>
             {onClose && (
-              <button className="icon-btn h-7 w-7" onClick={onClose} aria-label="Close">
-                <X size={14} />
+              <button className="icon-btn h-8 w-8" onClick={onClose} aria-label="Close">
+                <X size={15} />
               </button>
             )}
           </div>
@@ -126,6 +129,7 @@ export function Modal({
       </div>
     </div>
   );
+  return typeof document !== "undefined" ? createPortal(node, document.body) : node;
 }
 
 export function Segmented<T extends string>({

@@ -204,3 +204,52 @@ export const authSignInSchema = z.object({
   email: z.email("Enter a valid email address."),
   password: z.string().min(1, "Enter your password.").max(128),
 });
+
+export const telemetryEventTypeSchema = z.enum([
+  "page_view",
+  "interaction",
+  "engine",
+  "tts",
+  "error",
+  "sync",
+  "analysis",
+  "drill",
+  "opening",
+]);
+
+export const telemetryLevelSchema = z.enum(["info", "warn", "error"]);
+
+export const telemetryEventSchema = z.object({
+  eventType: telemetryEventTypeSchema,
+  level: telemetryLevelSchema.default("info"),
+  name: z.string().trim().min(1).max(120),
+  route: z.string().trim().max(160).optional(),
+  meta: z.record(z.string(), z.unknown()).optional(),
+  viewport: z.string().trim().max(32).optional(),
+});
+export type TelemetryEventPayload = z.infer<typeof telemetryEventSchema>;
+
+export const feedbackCategorySchema = z.enum(["bug", "ux", "idea", "general"]);
+export const feedbackStatusSchema = z.enum(["open", "reviewed", "resolved"]);
+
+export const feedbackInputSchema = z.object({
+  category: feedbackCategorySchema.default("general"),
+  rating: z.number().int().min(1).max(5).nullable().optional(),
+  message: z.string().trim().min(3, "Share a quick note (min 3 characters).").max(2000),
+  route: z.string().trim().max(160).optional(),
+});
+export type FeedbackInput = z.infer<typeof feedbackInputSchema>;
+
+export const feedbackStatusUpdateSchema = z.object({
+  status: feedbackStatusSchema,
+});
+
+export const adminEventsQuerySchema = z.object({
+  level: telemetryLevelSchema.optional(),
+  eventType: telemetryEventTypeSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+});
+
+export const adminFeedbackQuerySchema = z.object({
+  status: feedbackStatusSchema.optional(),
+});

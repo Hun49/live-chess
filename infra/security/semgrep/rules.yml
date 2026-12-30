@@ -66,6 +66,7 @@ rules:
         - apps/api/src/routes/**/*.ts
       exclude:
         - apps/api/src/routes/engine.ts
+        - apps/api/src/routes/tts.ts
     pattern-regex: Cache-Control["']?\s*[,:]\s*["'][^"']*\bpublic\b
 
   - id: require-zod-validator-in-routes

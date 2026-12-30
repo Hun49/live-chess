@@ -594,25 +594,25 @@ export default function DrillsPage() {
               }
               className="max-w-2xl flex-1"
             />
-            <div className="grid shrink-0 grid-cols-4 gap-2">
-              <div className="card-2 px-3 py-2 text-center">
-                <div className="text-[9.5px] font-bold tracking-wider text-faint uppercase">
+            <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="card-2 min-w-0 px-2.5 py-2 text-center">
+                <div className="truncate text-[9.5px] font-bold tracking-wide text-faint uppercase">
                   Total
                 </div>
                 <div className="text-lg font-extrabold text-ink tabular-nums">
                   {tab === "starter" ? STARTER_DRILLS.length : stats.total}
                 </div>
               </div>
-              <div className="card-2 px-3 py-2 text-center">
-                <div className="text-[9.5px] font-bold tracking-wider text-faint uppercase">
+              <div className="card-2 min-w-0 px-2.5 py-2 text-center">
+                <div className="truncate text-[9.5px] font-bold tracking-wide text-faint uppercase">
                   Due
                 </div>
                 <div className="text-lg font-extrabold text-warn tabular-nums">
                   {tab === "starter" ? starterFiltered.length : stats.due}
                 </div>
               </div>
-              <div className="card-2 px-3 py-2 text-center">
-                <div className="text-[9.5px] font-bold tracking-wider text-faint uppercase">
+              <div className="card-2 min-w-0 px-2.5 py-2 text-center">
+                <div className="truncate text-[9.5px] font-bold tracking-wide text-faint uppercase">
                   Mastered
                 </div>
                 <div className="text-lg font-extrabold text-primary-2 tabular-nums">
