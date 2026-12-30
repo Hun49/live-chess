@@ -1,0 +1,210 @@
+import { SELF } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+
+const BASE = "http://localhost:8787";
+
+function extractCookies(res: Response): string {
+  const all = res.headers.getSetCookie?.() ?? [];
+  if (all.length > 0) return all.map((c) => c.split(";")[0]).join("; ");
+  const single = res.headers.get("set-cookie");
+  return single ? (single.split(";")[0] ?? "") : "";
+}
+
+async function signInAnonymous(ip = "198.51.100.1"): Promise<string> {
+  const res = await SELF.fetch(`${BASE}/api/auth/sign-in/anonymous`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: BASE,
+      "cf-connecting-ip": ip,
+    },
+    body: JSON.stringify({}),
+  });
+  expect(res.status).toBe(200);
+  const cookie = extractCookies(res);
+  expect(cookie.length).toBeGreaterThan(10);
+  return cookie;
+}
+
+describe("Live Chess Workers API (Miniflare + D1)", () => {
+  it("returns health with db=true and strict security headers", async () => {
+    const res = await SELF.fetch(`${BASE}/api/health`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-request-id")).toBeTruthy();
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(res.headers.get("x-frame-options")).toBe("DENY");
+    expect(res.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+    expect(res.headers.get("cross-origin-embedder-policy")).toBe("credentialless");
+    expect(res.headers.get("content-security-policy")).toContain(
+      "script-src 'self' 'wasm-unsafe-eval'",
+    );
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const body = (await res.json()) as { ok: boolean; db: boolean; runtime: string };
+    expect(body.ok).toBe(true);
+    expect(body.db).toBe(true);
+    expect(body.runtime).toBe("cloudflare-workers");
+  });
+
+  it("blocks disallowed foreign Origin with 403", async () => {
+    const res = await SELF.fetch(`${BASE}/api/games`, {
+      headers: { Origin: "https://evil.example" },
+    });
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("FORBIDDEN");
+  });
+
+  it("rejects unauthenticated access to protected routes with 401", async () => {
+    for (const path of [
+      "/api/games",
+      "/api/drills",
+      "/api/openings/progress",
+      "/api/chesscom/profiles",
+      "/api/weakness-scan",
+    ]) {
+      const res = await SELF.fetch(`${BASE}${path}`);
+      expect(res.status).toBe(401);
+    }
+  });
+
+  it("supports games CRUD with strict Zod validation and tenant isolation", async () => {
+    const cookieA = await signInAnonymous("198.51.100.10");
+    const cookieB = await signInAnonymous("198.51.100.11");
+
+    const invalid = await SELF.fetch(`${BASE}/api/games`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: BASE, Cookie: cookieA },
+      body: JSON.stringify({ title: "Bad", pgn: "" }),
+    });
+    expect(invalid.status).toBe(400);
+
+    const createdRes = await SELF.fetch(`${BASE}/api/games`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: BASE, Cookie: cookieA },
+      body: JSON.stringify({
+        type: "analysis",
+        title: "Opera Game",
+        pgn: "1. e4 e5 2. Nf3 d6 1-0",
+        result: "1-0",
+        userColor: "w",
+      }),
+    });
+    expect(createdRes.status).toBe(201);
+    const created = (await createdRes.json()) as { game: { id: string; title: string } };
+    expect(created.game.title).toBe("Opera Game");
+
+    // User B cannot read, rename, or delete User A's game
+    const bGet = await SELF.fetch(`${BASE}/api/games/${created.game.id}`, {
+      headers: { Cookie: cookieB },
+    });
+    expect(bGet.status).toBe(404);
+
+    const renameRes = await SELF.fetch(`${BASE}/api/games/${created.game.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Origin: BASE, Cookie: cookieA },
+      body: JSON.stringify({ title: "Morphy Opera" }),
+    });
+    expect(renameRes.status).toBe(200);
+    expect(((await renameRes.json()) as { game: { title: string } }).game.title).toBe(
+      "Morphy Opera",
+    );
+
+    const delRes = await SELF.fetch(`${BASE}/api/games/${created.game.id}`, {
+      method: "DELETE",
+      headers: { Origin: BASE, Cookie: cookieA },
+    });
+    expect(delRes.status).toBe(200);
+  });
+
+  it("harvests drills, tracks spaced-repetition attempts, and saves opening progress", async () => {
+    const cookie = await signInAnonymous("198.51.100.20");
+
+    const harvestRes = await SELF.fetch(`${BASE}/api/drills/harvest`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: BASE, Cookie: cookie },
+      body: JSON.stringify({
+        source: "analysis",
+        title: "Test Blunder",
+        items: [
+          {
+            ply: 12,
+            fenBefore: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+            playedSan: "e5",
+            playedUci: "e7e5",
+            bestSan: "c5",
+            bestUci: "c7c5",
+            color: "b",
+            classification: "blunder",
+            winLoss: 24.5,
+            category: "opening",
+          },
+        ],
+      }),
+    });
+    expect(harvestRes.status).toBe(200);
+    expect(((await harvestRes.json()) as { added: number }).added).toBe(1);
+
+    const listRes = await SELF.fetch(`${BASE}/api/drills`, { headers: { Cookie: cookie } });
+    const listData = (await listRes.json()) as {
+      drills: Array<{ id: string }>;
+      stats: { total: number };
+    };
+    expect(listData.stats.total).toBe(1);
+
+    const attemptRes = await SELF.fetch(`${BASE}/api/drills/${listData.drills[0]!.id}/attempt`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: BASE, Cookie: cookie },
+      body: JSON.stringify({ correct: true }),
+    });
+    expect(attemptRes.status).toBe(200);
+    expect(((await attemptRes.json()) as { drill: { streak: number } }).drill.streak).toBe(1);
+
+    const openRes = await SELF.fetch(`${BASE}/api/openings/progress`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: BASE, Cookie: cookie },
+      body: JSON.stringify({
+        openingKey: "C50:italian",
+        eco: "C50",
+        name: "Italian Game",
+        correct: true,
+      }),
+    });
+    expect(openRes.status).toBe(200);
+  });
+
+  it("enforces atomic D1 rate limiting on Chess.com sync", async () => {
+    const cookie = await signInAnonymous("198.51.100.30");
+    let got429 = false;
+    for (let i = 0; i < 12; i++) {
+      // Invalid username still passes auth + rate-limit before Zod validation (400),
+      // so 11th+ call hits 429 without ever calling external Chess.com!
+      const res = await SELF.fetch(`${BASE}/api/chesscom/sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: BASE, Cookie: cookie },
+        body: JSON.stringify({ username: "x" }),
+      });
+      if (res.status === 429) {
+        got429 = true;
+        expect(res.headers.get("retry-after")).toBeTruthy();
+        break;
+      }
+      expect(res.status).toBe(400);
+    }
+    expect(got429).toBe(true);
+  });
+
+  it("returns 404 safely when R2 engine binary is absent in test env", async () => {
+    const res = await SELF.fetch(`${BASE}/engine/stockfish-19.wasm`);
+    expect(res.status).toBe(404);
+  });
+
+  it("rejects oversized request bodies with 413", async () => {
+    const cookie = await signInAnonymous("198.51.100.40");
+    const res = await SELF.fetch(`${BASE}/api/games`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: BASE, Cookie: cookie },
+      body: JSON.stringify({ type: "analysis", title: "Huge", pgn: "a".repeat(1_600_000) }),
+    });
+    expect(res.status).toBe(413);
+  });
+});

@@ -1,10 +1,10 @@
 // Synthesizes the chess sound set (original, license-free) into public/sounds/*.wav
 // Usage: node scripts/make-sounds.mjs
-import fs from 'node:fs';
-import path from 'node:path';
+import fs from "node:fs";
+import path from "node:path";
 
 const SR = 44100;
-const OUT = path.resolve(process.cwd(), 'public/sounds');
+const OUT = path.resolve(process.cwd(), "public/sounds");
 fs.mkdirSync(OUT, { recursive: true });
 
 function buffer(seconds) {
@@ -40,7 +40,11 @@ function noise() {
 }
 
 // A single "wooden click": filtered noise transient + damped sine body
-function woodClick(dst, startSec, { freq = 190, gain = 0.9, decay = 38, clickGain = 0.55, clickDecay = 420, pitchDrop = 0.35 } = {}) {
+function woodClick(
+  dst,
+  startSec,
+  { freq = 190, gain = 0.9, decay = 38, clickGain = 0.55, clickDecay = 420, pitchDrop = 0.35 } = {},
+) {
   const start = Math.floor(startSec * SR);
   const n = Math.floor(SR * 0.14);
   const raw = new Float32Array(n);
@@ -59,7 +63,14 @@ function woodClick(dst, startSec, { freq = 190, gain = 0.9, decay = 38, clickGai
   }
 }
 
-function tone(dst, startSec, durSec, freq, gain = 0.3, { decay = 5, harmonic = 0.25, glideTo = null } = {}) {
+function tone(
+  dst,
+  startSec,
+  durSec,
+  freq,
+  gain = 0.3,
+  { decay = 5, harmonic = 0.25, glideTo = null } = {},
+) {
   const start = Math.floor(startSec * SR);
   const n = Math.floor(SR * durSec);
   let phase = 0;
@@ -99,10 +110,10 @@ function writeWav(name, buf) {
     data.writeInt16LE(Math.round(s * 32767), i * 2);
   }
   const header = Buffer.alloc(44);
-  header.write('RIFF', 0);
+  header.write("RIFF", 0);
   header.writeUInt32LE(36 + data.length, 4);
-  header.write('WAVE', 8);
-  header.write('fmt ', 12);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
   header.writeUInt32LE(16, 16);
   header.writeUInt16LE(1, 20);
   header.writeUInt16LE(1, 22);
@@ -110,9 +121,9 @@ function writeWav(name, buf) {
   header.writeUInt32LE(SR * 2, 28);
   header.writeUInt16LE(2, 32);
   header.writeUInt16LE(16, 34);
-  header.write('data', 36);
+  header.write("data", 36);
   header.writeUInt32LE(data.length, 40);
-  fs.writeFileSync(path.join(OUT, name + '.wav'), Buffer.concat([header, data]));
+  fs.writeFileSync(path.join(OUT, name + ".wav"), Buffer.concat([header, data]));
 }
 
 // ---- move: soft wooden tock
@@ -120,7 +131,7 @@ function writeWav(name, buf) {
   const b = buffer(0.2);
   woodClick(b, 0, { freq: 260, gain: 0.55, decay: 44, clickGain: 0.32, clickDecay: 300 });
   woodClick(b, 0.004, { freq: 520, gain: 0.16, decay: 70, clickGain: 0.2, clickDecay: 380 });
-  writeWav('move', b);
+  writeWav("move", b);
 }
 
 // ---- capture: louder, lower double knock
@@ -128,7 +139,7 @@ function writeWav(name, buf) {
   const b = buffer(0.32);
   woodClick(b, 0, { freq: 150, gain: 0.95, decay: 30, clickGain: 0.55, clickDecay: 240 });
   woodClick(b, 0.055, { freq: 110, gain: 0.7, decay: 26, clickGain: 0.35, clickDecay: 200 });
-  writeWav('capture', b);
+  writeWav("capture", b);
 }
 
 // ---- castle: two quick knocks
@@ -136,7 +147,7 @@ function writeWav(name, buf) {
   const b = buffer(0.3);
   woodClick(b, 0, { freq: 230, gain: 0.55, decay: 44, clickGain: 0.3, clickDecay: 300 });
   woodClick(b, 0.085, { freq: 200, gain: 0.55, decay: 42, clickGain: 0.3, clickDecay: 300 });
-  writeWav('castle', b);
+  writeWav("castle", b);
 }
 
 // ---- check: move + alert ping
@@ -145,7 +156,7 @@ function writeWav(name, buf) {
   woodClick(b, 0, { freq: 250, gain: 0.5, decay: 44, clickGain: 0.28, clickDecay: 300 });
   tone(b, 0.05, 0.34, 987.77, 0.22, { decay: 9, harmonic: 0.15 });
   tone(b, 0.05, 0.34, 1318.5, 0.08, { decay: 12, harmonic: 0.1 });
-  writeWav('check', b);
+  writeWav("check", b);
 }
 
 // ---- promote: rising chime
@@ -155,7 +166,7 @@ function writeWav(name, buf) {
   tone(b, 0.09, 0.3, 659.25, 0.24, { decay: 8 });
   tone(b, 0.18, 0.36, 783.99, 0.26, { decay: 7 });
   woodClick(b, 0, { freq: 240, gain: 0.35, decay: 46, clickGain: 0.2, clickDecay: 300 });
-  writeWav('promote', b);
+  writeWav("promote", b);
 }
 
 // ---- end: warm low cadence
@@ -164,7 +175,7 @@ function writeWav(name, buf) {
   tone(b, 0, 1.0, 261.63, 0.22, { decay: 3.2, harmonic: 0.35 });
   tone(b, 0.02, 1.0, 329.63, 0.16, { decay: 3.0, harmonic: 0.3 });
   tone(b, 0.04, 1.0, 392.0, 0.16, { decay: 2.8, harmonic: 0.25 });
-  writeWav('end', b);
+  writeWav("end", b);
 }
 
 // ---- illegal: dull muted thud
@@ -172,7 +183,7 @@ function writeWav(name, buf) {
   const b = buffer(0.16);
   tone(b, 0, 0.13, 150, 0.3, { decay: 22, harmonic: 0.6, glideTo: 110 });
   woodClick(b, 0, { freq: 120, gain: 0.3, decay: 55, clickGain: 0.1, clickDecay: 250 });
-  writeWav('illegal', b);
+  writeWav("illegal", b);
 }
 
 // ---- notify / start: soft bright bell
@@ -180,7 +191,7 @@ function writeWav(name, buf) {
   const b = buffer(0.6);
   tone(b, 0, 0.5, 783.99, 0.24, { decay: 7 });
   tone(b, 0.07, 0.5, 1174.66, 0.16, { decay: 8 });
-  writeWav('start', b);
+  writeWav("start", b);
 }
 
 // ---- brilliant: sparkling rising arpeggio + wood click
@@ -191,7 +202,7 @@ function writeWav(name, buf) {
   tone(b, 0.06, 0.45, 880.0, 0.24, { decay: 6.5, harmonic: 0.18 });
   tone(b, 0.12, 0.52, 1174.66, 0.26, { decay: 5.5, harmonic: 0.15 });
   tone(b, 0.18, 0.55, 1760.0, 0.14, { decay: 6.5, harmonic: 0.1 });
-  writeWav('brilliant', b);
+  writeWav("brilliant", b);
 }
 
-console.log('sounds written to', OUT);
+console.log("sounds written to", OUT);

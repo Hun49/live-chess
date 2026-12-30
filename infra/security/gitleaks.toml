@@ -1,0 +1,18 @@
+title = "Live Chess gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Test fixtures, example files, and static Stockfish/sound assets"
+paths = [
+  '''\.dev\.vars\.example$''',
+  '''\.env\.example$''',
+  '''apps/web/public/engine/.*''',
+  '''apps/web/src/data/.*''',
+  '''apps/api/test/.*''',
+]
+regexes = [
+  '''00000000-0000-0000-0000-000000000000''',
+  '''test-only-secret-not-for-production''',
+]

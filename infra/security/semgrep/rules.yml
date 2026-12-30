@@ -1,0 +1,93 @@
+rules:
+  - id: no-raw-sql-outside-db
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      Raw SQL belongs in packages/db/src/queries.ts. Call a repository function from the route instead.
+    paths:
+      include:
+        - apps/api/src/routes/**/*.ts
+        - apps/api/src/middleware/**/*.ts
+    patterns:
+      - pattern-either:
+          - pattern: $DB.prepare(...)
+          - pattern: $DB.exec(...)
+          - pattern: $DB.batch(...)
+
+  - id: no-console-in-api
+    languages: [typescript]
+    severity: WARNING
+    message: Use the structured logger from apps/api/src/lib/logger.ts instead of console.
+    paths:
+      include:
+        - apps/api/src/**/*.ts
+    pattern-either:
+      - pattern: console.log(...)
+      - pattern: console.error(...)
+
+  - id: no-web-db-import
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: The web app must not import @repo/db. Fetch through the typed api/rpc client.
+    paths:
+      include:
+        - apps/web/src/**/*.ts
+        - apps/web/src/**/*.tsx
+    pattern-regex: from\s+["']@repo/db
+
+  - id: no-cross-app-relative-import
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      Do not import across workspaces via deep relative paths. Use package entrypoints ("api/rpc" or "@repo/*").
+    paths:
+      include:
+        - apps/**/*.ts
+        - apps/**/*.tsx
+        - packages/**/*.ts
+        - packages/**/*.tsx
+    pattern-regex: from\s+["'](?:\.\./){2,}(?:apps|packages)/
+
+  - id: no-dangerously-set-inner-html
+    languages: [typescript]
+    severity: ERROR
+    message: Avoid dangerouslySetInnerHTML to prevent XSS; render structured JSX components instead.
+    paths:
+      include:
+        - apps/web/src/**/*.tsx
+    pattern-regex: dangerouslySetInnerHTML
+
+  - id: no-public-cache-on-api
+    languages: [generic]
+    severity: ERROR
+    message: API responses must not return public Cache-Control headers. (Static WASM /engine/* is exempt.)
+    paths:
+      include:
+        - apps/api/src/routes/**/*.ts
+      exclude:
+        - apps/api/src/routes/engine.ts
+    pattern-regex: Cache-Control["']?\s*[,:]\s*["'][^"']*\bpublic\b
+
+  - id: require-zod-validator-in-routes
+    languages: [typescript]
+    severity: ERROR
+    message: Use zValidator("json", schema) and c.req.valid("json") instead of raw c.req.json().
+    paths:
+      include:
+        - apps/api/src/routes/**/*.ts
+    pattern: $C.req.json(...)
+
+  - id: no-eval-or-new-function
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: Do not use eval() or new Function() in application code.
+    paths:
+      include:
+        - apps/api/src/**/*.ts
+        - apps/web/src/**/*.ts
+        - apps/web/src/**/*.tsx
+        - packages/**/*.ts
+    patterns:
+      - pattern-either:
+          - pattern: eval(...)
+          - pattern: new Function(...)

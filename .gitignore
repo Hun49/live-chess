@@ -1,17 +1,23 @@
 node_modules
 dist
+.turbo
 /data
 .DS_Store
 *.log
 .vite
 .env
 .env.*
+!.env.example
 .dev.vars
+!.dev.vars.example
 .wrangler
-# Raw personal photos stay local (stylized sprites in public/coach/ are committed)
-public/assets
+playwright-report
+test-results
+coverage
+# Raw personal photos stay local (stylized sprites in apps/web/public/coach/ are committed)
+apps/web/public/assets
 # Large ~95 MB Stockfish WASM binaries stay local (wrappers & lite WASM are committed)
-public/engine/stockfish-19.wasm
-public/engine/stockfish-19-single.wasm
+apps/web/public/engine/stockfish-19.wasm
+apps/web/public/engine/stockfish-19-single.wasm
 # Old reference ET-Chess mockups stay local (keeps git pushes lean)
 design/mockups

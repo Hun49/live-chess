@@ -1,0 +1,41 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react", "jsx-a11y", "oxc", "unicorn", "import"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "rules": {
+    "no-explicit-any": "warn",
+    "no-console": "off",
+    "react-in-jsx-scope": "off",
+    "no-unassigned-import": "off",
+    "incompatible-library": "off",
+    "react/set-state-in-effect": "warn",
+    "react/static-components": "warn",
+    "react/refs": "warn",
+    "react/purity": "warn",
+    "jsx-a11y/click-events-have-key-events": "warn",
+    "jsx-a11y/no-static-element-interactions": "warn",
+    "jsx-a11y/no-noninteractive-element-interactions": "warn",
+    "jsx-a11y/prefer-tag-over-role": "warn",
+    "jsx-a11y/control-has-associated-label": "warn",
+    "jsx-a11y/no-autofocus": "warn"
+  },
+  "env": {
+    "builtin": true,
+    "browser": true,
+    "node": true
+  },
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/.wrangler/**",
+    "**/.turbo/**",
+    "**/migrations/**",
+    "**/public/engine/**",
+    "**/public/sw.js",
+    "**/worker-configuration.d.ts",
+    "**/playwright-report/**",
+    "**/test-results/**"
+  ]
+}

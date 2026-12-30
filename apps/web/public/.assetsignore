@@ -1,0 +1,8 @@
+# Excluded from Cloudflare Workers Static Assets (>25 MiB limit) and served from R2 instead
+engine/stockfish-19.wasm
+engine/stockfish-19-single.wasm
+# Exclude raw personal photos in public/assets/ without hiding Vite's dist/assets/ bundles
+assets/photo_*.jpg
+assets/*.jpg
+# Exclude hidden source maps from public edge assets
+assets/*.map
