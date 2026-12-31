@@ -62,7 +62,14 @@ export const usernameParamSchema = z.object({
 
 export const colorSchema = z.enum(["w", "b"]);
 export const gameTypeSchema = z.enum(["training", "analysis"]);
-export const drillCategorySchema = z.enum(["hanging", "tactics", "opening", "endgame", "time"]);
+export const drillCategorySchema = z.enum([
+  "hanging",
+  "tactics",
+  "opening",
+  "endgame",
+  "conversion",
+  "time",
+]);
 export const drillClassSchema = z.enum(["blunder", "miss", "mistake"]);
 export const timeClassSchema = z.enum(["rapid", "blitz", "bullet", "daily"]);
 
@@ -166,6 +173,38 @@ export const drillAttemptSchema = z.object({
   correct: z.boolean(),
 });
 
+const phaseStatSchema = z.object({
+  moves: z.number().int().min(0),
+  accSum: z.number().min(0),
+  lossSum: z.number().min(0),
+  mistakes: z.number().int().min(0),
+  blunders: z.number().int().min(0),
+  misses: z.number().int().min(0),
+});
+
+const colorStatSchema = z.object({
+  games: z.number().int().min(0),
+  wins: z.number().int().min(0),
+  draws: z.number().int().min(0),
+  losses: z.number().int().min(0),
+  accSum: z.number().min(0),
+});
+
+const openingStatSchema = z.object({
+  name: z.string().min(1).max(160),
+  games: z.number().int().min(0),
+  wins: z.number().int().min(0),
+  draws: z.number().int().min(0),
+  losses: z.number().int().min(0),
+  mistakes: z.number().int().min(0),
+});
+
+const recentAccPointSchema = z.object({
+  label: z.string().min(1).max(140),
+  acc: z.number().min(0).max(100),
+  result: z.enum(["win", "draw", "loss"]),
+});
+
 export const weaknessReportSchema = z.object({
   gamesScanned: z.number().int().min(0).max(10_000),
   totalUserMoves: z.number().int().min(0).max(1_000_000),
@@ -181,6 +220,38 @@ export const weaknessReportSchema = z.object({
   endgameAccSum: z.number().min(0),
   endgameGames: z.number().int().min(0),
   accSum: z.number().min(0),
+  phaseStats: z
+    .object({
+      opening: phaseStatSchema,
+      middlegame: phaseStatSchema,
+      endgame: phaseStatSchema,
+    })
+    .optional(),
+  colorStats: z
+    .object({
+      w: colorStatSchema,
+      b: colorStatSchema,
+    })
+    .optional(),
+  results: z
+    .object({
+      wins: z.number().int().min(0),
+      draws: z.number().int().min(0),
+      losses: z.number().int().min(0),
+    })
+    .optional(),
+  conversion: z
+    .object({
+      opportunities: z.number().int().min(0),
+      converted: z.number().int().min(0),
+      blown: z.number().int().min(0),
+    })
+    .optional(),
+  topOpenings: z.array(openingStatSchema).max(16).optional(),
+  recentAccs: z.array(recentAccPointSchema).max(20).optional(),
+  totalMistakes: z.number().int().min(0).optional(),
+  totalBlunders: z.number().int().min(0).optional(),
+  totalMisses: z.number().int().min(0).optional(),
 });
 
 export const saveWeaknessScanSchema = z.object({

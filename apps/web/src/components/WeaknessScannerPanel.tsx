@@ -1,51 +1,23 @@
-import {
-  AlertTriangle,
-  Clock,
-  Crown,
-  Pause,
-  Play,
-  RotateCcw,
-  ShieldAlert,
-  Swords,
-  Target,
-  Zap,
-} from "lucide-react";
+import { AlertTriangle, Pause, Play, RefreshCw, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ProgressBar, Spinner } from "@/components/common";
 import { useEngine } from "@/context/EngineContext";
 import { useToast } from "@/context/ToastContext";
-import { api, type ChessComProfile, type DrillCategory, type WeaknessReport } from "@/lib/api";
-import { emptyWeaknessReport, runWeaknessScan } from "@/lib/weakness-scanner";
+import { api, type ChessComProfile, type WeaknessReport } from "@/lib/api";
+import { runWeaknessScan } from "@/lib/weakness-scanner";
 import { cn } from "@/lib/utils";
 
 interface WeaknessScannerPanelProps {
-  onSelectCategory: (cat: DrillCategory | "all") => void;
+  compact?: boolean;
+  onReportChange: (report: WeaknessReport | null) => void;
   onDrillsUpdated: () => void;
 }
 
-const BUCKET_META: Array<{
-  key: keyof WeaknessReport["buckets"];
-  label: string;
-  cat?: DrillCategory;
-  icon: typeof Target;
-  tone: string;
-}> = [
-  {
-    key: "hanging",
-    label: "Hanging pieces",
-    cat: "hanging",
-    icon: ShieldAlert,
-    tone: "text-danger",
-  },
-  { key: "tactics", label: "Missed tactics", cat: "tactics", icon: Zap, tone: "text-warn" },
-  { key: "opening", label: "Opening leaks", cat: "opening", icon: Target, tone: "text-info" },
-  { key: "conversion", label: "Blown wins (+3)", icon: Crown, tone: "text-brilliant" },
-  { key: "endgame", label: "Endgame slips", cat: "endgame", icon: Swords, tone: "text-primary-2" },
-  { key: "time", label: "Time trouble (<60s)", cat: "time", icon: Clock, tone: "text-muted" },
-];
+const PRESETS = [10, 25, 50, 100] as const;
 
 export function WeaknessScannerPanel({
-  onSelectCategory,
+  compact = false,
+  onReportChange,
   onDrillsUpdated,
 }: WeaknessScannerPanelProps) {
   const { engine, getAnalysisPool, cache, status: engineStatus } = useEngine();
@@ -56,29 +28,46 @@ export function WeaknessScannerPanel({
   const [scannedIds, setScannedIds] = useState<string[]>([]);
   const [report, setReport] = useState<WeaknessReport | null>(null);
   const [availableCount, setAvailableCount] = useState(0);
+  const [scanLimit, setScanLimit] = useState(100);
+  const [liveDone, setLiveDone] = useState(0);
   const [running, setRunning] = useState(false);
   const [currentTitle, setCurrentTitle] = useState("");
   const [addedCount, setAddedCount] = useState(0);
+  const lastAddedRef = useRef(0);
   const stopRef = useRef(false);
 
-  const loadState = useCallback(async (u?: string) => {
-    try {
-      const pRes = await api.listChessComProfiles();
-      setProfiles(pRes.profiles);
-      const chosen = u || (pRes.profiles.find((p) => p.isMain) ?? pRes.profiles[0])?.username || "";
-      setUsername(chosen);
-      if (!chosen) return;
-      const [scan, batch] = await Promise.all([
-        api.getWeaknessScan(chosen),
-        api.getGamesBatch(chosen, 100),
-      ]);
-      setScannedIds(scan.scannedIds);
-      setReport(scan.report);
-      setAvailableCount(batch.games.length);
-    } catch {
-      /* offline */
-    }
-  }, []);
+  const pushReport = useCallback(
+    (next: WeaknessReport | null) => {
+      setReport(next);
+      onReportChange(next);
+    },
+    [onReportChange],
+  );
+
+  const loadState = useCallback(
+    async (u?: string) => {
+      try {
+        const pRes = await api.listChessComProfiles();
+        setProfiles(pRes.profiles);
+        const chosen =
+          u || (pRes.profiles.find((p) => p.isMain) ?? pRes.profiles[0])?.username || "";
+        setUsername(chosen);
+        if (!chosen) return;
+        const [scan, batch] = await Promise.all([
+          api.getWeaknessScan(chosen),
+          api.getGamesBatch(chosen, 100),
+        ]);
+        setScannedIds(scan.scannedIds);
+        pushReport(scan.report);
+        setAvailableCount(batch.games.length);
+        const savedTarget = scan.targetCount || batch.games.length || 100;
+        setScanLimit(Math.max(1, Math.min(batch.games.length || 100, savedTarget)));
+      } catch {
+        /* offline */
+      }
+    },
+    [pushReport],
+  );
 
   useEffect(() => {
     void loadState();
@@ -87,7 +76,9 @@ export function WeaknessScannerPanel({
     };
   }, [loadState]);
 
-  const startScan = async () => {
+  const effectiveLimit = availableCount > 0 ? Math.min(scanLimit, availableCount) : scanLimit;
+
+  const startScan = async (options?: { resetFirst?: boolean }) => {
     if (!username || !engine || engineStatus !== "ready") {
       toast("Engine or Chess.com profile not ready", "info");
       return;
@@ -95,7 +86,19 @@ export function WeaknessScannerPanel({
     stopRef.current = false;
     setRunning(true);
     setAddedCount(0);
+    lastAddedRef.current = 0;
+    setLiveDone(options?.resetFirst ? 0 : scannedIds.length);
     try {
+      let baseScanned = scannedIds;
+      let baseReport = report;
+      if (options?.resetFirst) {
+        await api.resetWeaknessScan(username).catch(() => undefined);
+        baseScanned = [];
+        baseReport = null;
+        setScannedIds([]);
+        pushReport(null);
+      }
+
       const batch = await api.getGamesBatch(username, 100);
       setAvailableCount(batch.games.length);
       if (!batch.games.length) {
@@ -103,28 +106,41 @@ export function WeaknessScannerPanel({
         setRunning(false);
         return;
       }
+
+      const targetGames = batch.games.slice(
+        0,
+        Math.max(1, Math.min(scanLimit, batch.games.length)),
+      );
       const pool = await getAnalysisPool().catch(() => [engine]);
       const result = await runWeaknessScan({
         username,
-        games: batch.games,
-        scannedIds,
-        initialReport: report,
+        games: targetGames,
+        targetCount: targetGames.length,
+        scannedIds: baseScanned,
+        initialReport: baseReport,
         engine,
         extraEngines: pool.slice(1),
         cache,
         shouldStop: () => stopRef.current,
         onUpdate: (u) => {
           setCurrentTitle(u.currentTitle);
-          setReport(u.report);
+          pushReport(u.report);
+          setLiveDone(u.done);
           setAddedCount(u.addedDrills);
-          setScannedIds((prev) => (u.done > prev.length ? [...prev] : prev));
+          if (u.addedDrills > lastAddedRef.current) {
+            lastAddedRef.current = u.addedDrills;
+            onDrillsUpdated();
+          }
         },
       });
       setScannedIds(result.scannedIds);
-      setReport(result.report);
+      pushReport(result.report);
       onDrillsUpdated();
       if (!stopRef.current) {
-        toast(`100-game scan complete — ${result.addedDrills} new drills harvested!`, "success");
+        toast(
+          `Scan complete (${result.report.gamesScanned} games) — ${result.addedDrills} new drills harvested!`,
+          "success",
+        );
       }
     } finally {
       setRunning(false);
@@ -143,27 +159,28 @@ export function WeaknessScannerPanel({
     setRunning(false);
     await api.resetWeaknessScan(username).catch(() => undefined);
     setScannedIds([]);
-    setReport(null);
+    pushReport(null);
     setAddedCount(0);
-    toast("Scan progress reset", "info");
+    toast("Scan progress reset (existing drills kept)", "info");
   };
 
   if (profiles.length === 0) {
     return null;
   }
 
-  const shownReport = report ?? emptyWeaknessReport();
-  const maxBucket = Math.max(1, ...Object.values(shownReport.buckets));
-  const doneCount = Math.min(availableCount, scannedIds.length);
-  const pct = availableCount ? (doneCount / availableCount) * 100 : 0;
+  const doneCount = Math.min(effectiveLimit, running ? liveDone : scannedIds.length);
+  const pct = effectiveLimit ? (doneCount / effectiveLimit) * 100 : 0;
+  const needsUpgradeRescan = Boolean(report && report.gamesScanned > 0 && !report.phaseStats);
 
   return (
-    <div className="card mb-4 p-4 sm:p-5">
+    <div className={cn("card min-w-0", compact ? "mb-4 p-3.5" : "mb-4 p-4 sm:p-5")}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <AlertTriangle size={14} className="text-warn" />
-            <h2 className="text-[14px] font-bold text-ink">Last 100 Games Weakness Scan</h2>
+            <AlertTriangle size={14} className="shrink-0 text-warn" />
+            <h2 className="text-[13.5px] font-bold text-ink">
+              {compact ? "Player Scan" : "0–100 Game Player Scan"}
+            </h2>
             {profiles.length > 1 && (
               <select
                 id="weakness-profile"
@@ -183,14 +200,14 @@ export function WeaknessScannerPanel({
           </div>
           <p className="mt-0.5 text-[11.5px] text-muted">
             {running
-              ? `Scanning: ${currentTitle} (${doneCount}/${availableCount} done · ${addedCount} new drills)`
-              : report
-                ? `${report.gamesScanned} games scanned · ${report.avgAccuracy}% avg accuracy · click any bucket to drill it`
-                : `Scans your last ${availableCount} synced games in the background (50k nodes + turning-point deepening).`}
+              ? `Scanning: ${currentTitle} (${doneCount}/${effectiveLimit} · +${addedCount} drills)`
+              : report && report.gamesScanned > 0
+                ? `${report.gamesScanned} games analyzed · ${report.avgAccuracy}% avg accuracy`
+                : `Pick 1–${availableCount || 100} recent synced games to uncover opening, middlegame, endgame & conversion leaks.`}
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {running ? (
             <button type="button" className="btn-soft px-3 py-1.5 text-xs" onClick={pauseScan}>
               <Pause size={13} /> Pause
@@ -207,11 +224,11 @@ export function WeaknessScannerPanel({
               ) : (
                 <Play size={12} fill="currentColor" />
               )}
-              {doneCount > 0 && doneCount < availableCount
-                ? "Resume scan"
-                : doneCount >= availableCount && availableCount > 0
-                  ? "Rescan new"
-                  : `Scan ${availableCount} games`}
+              {doneCount > 0 && doneCount < effectiveLimit
+                ? `Resume (${doneCount}/${effectiveLimit})`
+                : doneCount >= effectiveLimit && effectiveLimit > 0
+                  ? "Scan new"
+                  : `Scan ${effectiveLimit} games`}
             </button>
           )}
           {doneCount > 0 && !running && (
@@ -219,8 +236,8 @@ export function WeaknessScannerPanel({
               type="button"
               className="icon-btn h-8 w-8"
               onClick={() => void resetScan()}
-              title="Reset scan"
-              aria-label="Reset scan"
+              title="Reset scan progress (keeps your drills)"
+              aria-label="Reset scan progress"
             >
               <RotateCcw size={13} />
             </button>
@@ -228,56 +245,70 @@ export function WeaknessScannerPanel({
         </div>
       </div>
 
+      {/* Scan count range selector (shown in full mode or while choosing) */}
+      {!compact && availableCount > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+          <span className="text-[11px] font-semibold text-faint uppercase">Scope</span>
+          <div className="flex flex-wrap gap-1">
+            {PRESETS.filter((p) => p <= Math.max(availableCount, 10)).map((p) => {
+              const capped = Math.min(p, availableCount);
+              const active = effectiveLimit === capped;
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  disabled={running}
+                  onClick={() => setScanLimit(capped)}
+                  className={cn(
+                    "cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium tabular-nums transition-colors disabled:opacity-50",
+                    active
+                      ? "border-ink bg-ink text-bg"
+                      : "border-line bg-bg-2 text-muted hover:text-ink",
+                  )}
+                >
+                  {capped}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex min-w-[140px] flex-1 items-center gap-2">
+            <input
+              type="range"
+              aria-label="Games to scan"
+              min={1}
+              max={availableCount}
+              value={effectiveLimit}
+              disabled={running}
+              onChange={(e) => setScanLimit(Number(e.target.value))}
+              className="h-1.5 w-full cursor-pointer accent-emerald-600 disabled:opacity-50"
+            />
+            <span className="shrink-0 font-mono text-[11px] font-semibold text-ink tabular-nums">
+              {effectiveLimit}/{availableCount}
+            </span>
+          </div>
+        </div>
+      )}
+
       {(running || doneCount > 0) && (
         <div className="mt-3">
           <ProgressBar value={pct} />
         </div>
       )}
 
-      {report && report.gamesScanned > 0 && (
-        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {BUCKET_META.map((b) => {
-            const val = shownReport.buckets[b.key];
-            const Icon = b.icon;
-            return (
-              <button
-                key={b.key}
-                type="button"
-                disabled={!b.cat}
-                onClick={() => b.cat && onSelectCategory(b.cat)}
-                className={cn(
-                  "rounded-lg border border-line bg-bg-2 px-3 py-2 text-left transition-colors",
-                  b.cat
-                    ? "cursor-pointer hover:border-line-2 hover:bg-surface-2"
-                    : "cursor-default",
-                )}
-              >
-                <div className="flex items-center justify-between text-[11.5px]">
-                  <span className="flex items-center gap-1.5 font-medium text-ink">
-                    <Icon size={13} className={b.tone} /> {b.label}
-                  </span>
-                  <span className="font-mono font-bold text-ink tabular-nums">{val}</span>
-                </div>
-                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-3">
-                  <div
-                    className={cn(
-                      "h-full rounded-full",
-                      b.key === "hanging"
-                        ? "bg-danger"
-                        : b.key === "tactics"
-                          ? "bg-warn"
-                          : b.key === "opening"
-                            ? "bg-info"
-                            : b.key === "conversion"
-                              ? "bg-brilliant"
-                              : "bg-primary",
-                    )}
-                    style={{ width: `${(val / maxBucket) * 100}%` }}
-                  />
-                </div>
-              </button>
-            );
-          })}
+      {!running && needsUpgradeRescan && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-bg-2 px-3 py-2 text-[11.5px]">
+          <span className="text-muted">
+            Re-scan once to unlock Opening / Middlegame / Endgame accuracy & blown-win conversion
+            stats. Existing drill mastery is kept.
+          </span>
+          <button
+            type="button"
+            className="btn-soft shrink-0 px-2.5 py-1 text-[11px]"
+            disabled={engineStatus !== "ready"}
+            onClick={() => void startScan({ resetFirst: true })}
+          >
+            <RefreshCw size={12} /> Re-scan with insights
+          </button>
         </div>
       )}
     </div>

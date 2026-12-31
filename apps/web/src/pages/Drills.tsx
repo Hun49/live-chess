@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Board } from "@/components/Board";
 import { CoachAvatar, type CoachMood } from "@/components/CoachAvatar";
+import { PlayerInsightsView } from "@/components/PlayerInsightsView";
 import { WeaknessScannerPanel } from "@/components/WeaknessScannerPanel";
 import { ProgressBar, Segmented, Spinner } from "@/components/common";
 import { useAuth } from "@/context/AuthContext";
@@ -34,11 +35,12 @@ import {
 import { buildDrillSpokenLine } from "@/engine/coach-script";
 import { formatScore } from "@/engine/metrics";
 import type { EvalResult } from "@/engine/types";
-import { api, type BlunderDrillItem, type DrillCategory } from "@/lib/api";
+import { api, type BlunderDrillItem, type DrillCategory, type WeaknessReport } from "@/lib/api";
 import { playSound } from "@/lib/sounds";
 import { cn } from "@/lib/utils";
+import { DRILL_CATEGORY_META } from "@/lib/weakness";
 
-type DrillTab = "my" | "starter";
+type DrillTab = "insights" | "my" | "starter";
 type DrillFilter = "due" | "all" | "blunder" | "miss" | "mastered";
 type CatFilter = "all" | DrillCategory;
 
@@ -68,7 +70,9 @@ export default function DrillsPage() {
   const { toast } = useToast();
   const navigate = useNavigate();
 
-  const [tab, setTab] = useState<DrillTab>("my");
+  const [tab, setTab] = useState<DrillTab>("insights");
+  const [scanReport, setScanReport] = useState<WeaknessReport | null>(null);
+  const [previewBlunder, setPreviewBlunder] = useState(false);
   const [drills, setDrills] = useState<BlunderDrillItem[]>([]);
   const [stats, setStats] = useState<{
     total: number;
@@ -195,7 +199,33 @@ export default function DrillsPage() {
   }, [tab, sprint, drills, activeId, myFiltered]);
 
   const active = tab === "starter" ? activeStarter : activeMy;
-  const boardFen = exploreMode && exploreFen ? exploreFen : (active?.fenBefore ?? "");
+  const blunderPreviewInfo = useMemo(() => {
+    if (!previewBlunder || !activeMy || !activeMy.playedUci || activeMy.playedUci.length < 4) {
+      return null;
+    }
+    try {
+      const ch = new Chess(activeMy.fenBefore);
+      const mv = ch.move({
+        from: activeMy.playedUci.slice(0, 2),
+        to: activeMy.playedUci.slice(2, 4),
+        promotion: activeMy.playedUci[4] || undefined,
+      });
+      if (!mv) return null;
+      return {
+        fen: ch.fen(),
+        from: mv.from,
+        to: mv.to,
+      };
+    } catch {
+      return null;
+    }
+  }, [previewBlunder, activeMy]);
+  const boardFen =
+    exploreMode && exploreFen
+      ? exploreFen
+      : blunderPreviewInfo
+        ? blunderPreviewInfo.fen
+        : (active?.fenBefore ?? "");
 
   const resetTurn = useCallback(() => {
     setStatus("solving");
@@ -205,6 +235,7 @@ export default function DrillsPage() {
     setOrientationOverride(null);
     setFxSquare(null);
     setPendingPromo(null);
+    setPreviewBlunder(false);
     setShowAnalysis(false);
     setExploreMode(false);
     setExploreFen(null);
@@ -437,6 +468,9 @@ export default function DrillsPage() {
 
   const arrows = useMemo(() => {
     if (!active) return [];
+    if (blunderPreviewInfo) {
+      return [{ from: blunderPreviewInfo.from, to: blunderPreviewInfo.to, color: "#e5484d" }];
+    }
     if (exploreMode && engineEval?.lines[0]?.pv[0]) {
       const u = engineEval.lines[0].pv[0];
       return [{ from: u.slice(0, 2), to: u.slice(2, 4), color: "#059669" }];
@@ -447,42 +481,47 @@ export default function DrillsPage() {
       ];
     }
     return [];
-  }, [active, exploreMode, engineEval, status, hintStep]);
+  }, [active, blunderPreviewInfo, exploreMode, engineEval, status, hintStep]);
 
   const orientation = orientationOverride ?? (active?.color === "b" ? "black" : "white");
   const turnSide: "w" | "b" = boardFen.split(" ")[1] === "b" ? "b" : "w";
-  const coachMood: CoachMood = exploreMode
-    ? "idle"
-    : status === "solved"
-      ? "pass"
-      : status === "wrong"
-        ? "mistake"
-        : status === "revealed"
-          ? "warning"
-          : "thinking";
-  const coachMessage = exploreMode
-    ? "Free exploration active — play moves to test why the best line wins! Hit Reset to go back."
-    : !active
-      ? tab === "my"
-        ? "Analyze games (picking your side) or run the 100-Game Scan to build personal drills — or switch to Starter Pack (<1000) to drill classic patterns right away!"
-        : "Pick any Starter Pack pattern to build instant tactical vision."
-      : activeStarter
-        ? status === "solved"
-          ? `Nice find! ${activeStarter.bestSan} nails this ${activeStarter.theme} pattern. Tap Analyze to see the engine lines!`
+  const coachMood: CoachMood = blunderPreviewInfo
+    ? "mistake"
+    : exploreMode
+      ? "idle"
+      : status === "solved"
+        ? "pass"
+        : status === "wrong"
+          ? "mistake"
           : status === "revealed"
-            ? `Solution: ${activeStarter.bestSan}. ${activeStarter.hint}`
-            : status === "wrong"
-              ? `Not ${lastWrongSan} — ${activeStarter.hint}`
-              : `${activeStarter.title} (${activeStarter.color === "w" ? "White" : "Black"} to move). ${hintStep >= 1 ? activeStarter.hint : "Spot the winning tactic!"}`
-        : activeMy
-          ? status === "solved"
-            ? `Clean find! ${activeMy.bestSan} beats ${activeMy.playedSan} (saved ${Math.round(activeMy.winLoss)}% win chance).`
-            : status === "revealed"
-              ? `Solution: ${activeMy.bestSan}. In the game you played ${activeMy.playedSan} (-${Math.round(activeMy.winLoss)}%).`
-              : status === "wrong"
-                ? `Not ${lastWrongSan} — look for a forcing capture, check, or threat instead of ${activeMy.playedSan}.`
-                : `You played ${activeMy.playedSan} (${activeMy.classification}, -${Math.round(activeMy.winLoss)}%). Find the stronger move for ${activeMy.color === "w" ? "White" : "Black"}!`
-          : "";
+            ? "warning"
+            : "thinking";
+  const coachMessage =
+    blunderPreviewInfo && activeMy
+      ? `Showing your game move: ${activeMy.playedSan} (-${Math.round(activeMy.winLoss)}%). Click "Back to position" to find the better move!`
+      : exploreMode
+        ? "Free exploration active — play moves to test why the best line wins! Hit Reset to go back."
+        : !active
+          ? tab === "my"
+            ? "Analyze games (picking your side) or run the 100-Game Scan to build personal drills — or switch to Starter Pack (<1000) to drill classic patterns right away!"
+            : "Pick any Starter Pack pattern to build instant tactical vision."
+          : activeStarter
+            ? status === "solved"
+              ? `Nice find! ${activeStarter.bestSan} nails this ${activeStarter.theme} pattern. Tap Analyze to see the engine lines!`
+              : status === "revealed"
+                ? `Solution: ${activeStarter.bestSan}. ${activeStarter.hint}`
+                : status === "wrong"
+                  ? `Not ${lastWrongSan} — ${activeStarter.hint}`
+                  : `${activeStarter.title} (${activeStarter.color === "w" ? "White" : "Black"} to move). ${hintStep >= 1 ? activeStarter.hint : "Spot the winning tactic!"}`
+            : activeMy
+              ? status === "solved"
+                ? `Clean find! ${activeMy.bestSan} beats ${activeMy.playedSan} (saved ${Math.round(activeMy.winLoss)}% win chance).`
+                : status === "revealed"
+                  ? `Solution: ${activeMy.bestSan}. In the game you played ${activeMy.playedSan} (-${Math.round(activeMy.winLoss)}%).`
+                  : status === "wrong"
+                    ? `Not ${lastWrongSan} — look for a forcing capture, check, or threat instead of ${activeMy.playedSan}.`
+                    : `You played ${activeMy.playedSan} (${activeMy.classification}, -${Math.round(activeMy.winLoss)}%). Find the stronger move for ${activeMy.color === "w" ? "White" : "Black"}!`
+              : "";
 
   const coachSpoken = useMemo(() => {
     if (exploreMode || !active) return null;
@@ -502,16 +541,19 @@ export default function DrillsPage() {
       ? `${active.id}-${status}-${lastWrongSan ?? ""}`
       : null;
 
-  if (tab === "my" && (offline || !user)) {
+  if (tab !== "starter" && (offline || !user)) {
     return (
       <div className="page">
         <div className="mx-auto max-w-6xl">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-[22px] font-bold tracking-[-0.025em] text-ink">Drills</h1>
+            <h1 className="text-[22px] font-bold tracking-[-0.025em] text-ink">
+              Insights & Drills
+            </h1>
             <Segmented<DrillTab>
               options={[
-                { value: "my", label: "My games" },
-                { value: "starter", label: `Starter pack (${STARTER_DRILLS.length})` },
+                { value: "insights", label: "My insights" },
+                { value: "my", label: "My drills" },
+                { value: "starter", label: `Starter (${STARTER_DRILLS.length})` },
               ]}
               value={tab}
               onChange={(v) => {
@@ -523,11 +565,11 @@ export default function DrillsPage() {
           </div>
           <div className="card mx-auto max-w-md px-6 py-10 text-center">
             <div className="text-sm font-semibold text-ink">
-              My Games drills need the local server
+              Personal insights & drills need the server
             </div>
             <p className="mt-1 text-xs text-muted">
-              Start the API (`pnpm dev`) for personal D1 drills, or switch to the offline Starter
-              Pack.
+              Sign in or connect to the API for your D1 game insights & blunder drills, or switch to
+              the offline Starter Pack.
             </p>
           </div>
         </div>
@@ -537,21 +579,23 @@ export default function DrillsPage() {
 
   return (
     <div className="page">
-      <div className="mx-auto max-w-6xl">
+      <div className="mx-auto max-w-6xl min-w-0">
         {/* Top title + Library switcher */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-[22px] font-bold tracking-[-0.025em] text-ink">
-              Blunder Gym & Drills
+              Insights & Drills
             </h1>
             <p className="text-[12px] text-muted">
-              Fix your own mistakes from analyzed games or drill curated &lt;1000 Elo patterns.
+              Scan 0–100 games to uncover strengths & leaks, then fix past mistakes in targeted
+              drills.
             </p>
           </div>
           <Segmented<DrillTab>
             options={[
-              { value: "my", label: `My games (${stats.total})` },
-              { value: "starter", label: `Starter pack (${STARTER_DRILLS.length})` },
+              { value: "insights", label: "My insights" },
+              { value: "my", label: `My drills (${stats.total})` },
+              { value: "starter", label: `Starter (${STARTER_DRILLS.length})` },
             ]}
             value={tab}
             onChange={(v) => {
@@ -564,505 +608,593 @@ export default function DrillsPage() {
           />
         </div>
 
-        {/* 100-Game Background Weakness Scanner (My Games tab) */}
-        {tab === "my" && (
+        {/* 0-100 Game Background Weakness Scanner — stays mounted across Insights & My Drills */}
+        {tab !== "starter" && (
           <WeaknessScannerPanel
-            onSelectCategory={(cat) => {
+            compact={tab === "my"}
+            onReportChange={setScanReport}
+            onDrillsUpdated={() => void loadDrills()}
+          />
+        )}
+
+        {tab === "insights" ? (
+          <PlayerInsightsView
+            report={scanReport}
+            drills={drills}
+            onDrillCategory={(cat) => {
+              setSprint(null);
+              setTab("my");
               setCatFilter(cat);
               setFilter("all");
               setActiveId(null);
               resetTurn();
             }}
-            onDrillsUpdated={() => void loadDrills()}
+            onOpenStarter={() => {
+              setSprint(null);
+              setTab("starter");
+              setCatFilter("all");
+              setActiveId(null);
+              resetTurn();
+            }}
           />
-        )}
-
-        {/* Header + KPI strip */}
-        <div className="card mb-4 p-5">
-          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-            <CoachAvatar
-              flat
-              mood={coachMood}
-              message={coachMessage}
-              spokenText={coachSpoken}
-              autoSpeak
-              speakKey={coachSpeakKey}
-              sublabel={
-                tab === "starter"
-                  ? "Starter Pack · Pattern Coach"
-                  : "Blunder Gym · Woodpecker Coach"
-              }
-              className="max-w-2xl flex-1"
-            />
-            <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-4">
-              <div className="card-2 min-w-0 px-2.5 py-2 text-center">
-                <div className="truncate text-[9.5px] font-bold tracking-wide text-faint uppercase">
-                  Total
-                </div>
-                <div className="text-lg font-extrabold text-ink tabular-nums">
-                  {tab === "starter" ? STARTER_DRILLS.length : stats.total}
-                </div>
-              </div>
-              <div className="card-2 min-w-0 px-2.5 py-2 text-center">
-                <div className="truncate text-[9.5px] font-bold tracking-wide text-faint uppercase">
-                  Due
-                </div>
-                <div className="text-lg font-extrabold text-warn tabular-nums">
-                  {tab === "starter" ? starterFiltered.length : stats.due}
-                </div>
-              </div>
-              <div className="card-2 min-w-0 px-2.5 py-2 text-center">
-                <div className="truncate text-[9.5px] font-bold tracking-wide text-faint uppercase">
-                  Mastered
-                </div>
-                <div className="text-lg font-extrabold text-primary-2 tabular-nums">
-                  {tab === "starter" ? "—" : stats.mastered}
-                </div>
-              </div>
-              <div className="card-2 px-3 py-2 text-center">
-                <div className="text-[9.5px] font-bold tracking-wider text-faint uppercase">
-                  Acc
-                </div>
-                <div className="text-lg font-extrabold text-ink tabular-nums">
-                  {tab === "starter" ? "—" : stats.accuracy !== null ? `${stats.accuracy}%` : "—"}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Filter bar + Woodpecker trigger */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap gap-1.5">
-            {tab === "my" &&
-              (
-                [
-                  ["due", `Due (${stats.due})`],
-                  ["all", `All (${stats.total})`],
-                  ["blunder", "Blunders"],
-                  ["miss", "Misses"],
-                  ["mastered", "Mastered"],
-                ] as Array<[DrillFilter, string]>
-              ).map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => {
-                    setSprint(null);
-                    setFilter(val);
-                    setActiveId(null);
-                    resetTurn();
-                  }}
-                  className={cn(
-                    "cursor-pointer rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors",
-                    filter === val && !sprint
-                      ? "border-ink bg-ink font-semibold text-bg"
-                      : "border-line bg-surface text-muted hover:bg-surface-2 hover:text-ink",
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            {(
-              [
-                ["all", "All themes"],
-                ["hanging", "Hanging"],
-                ["tactics", "Tactics"],
-                ["opening", "Opening"],
-                ["endgame", "Endgame"],
-                ...(tab === "my" ? [["time", "Time trouble"]] : []),
-              ] as Array<[CatFilter, string]>
-            ).map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => {
-                  setSprint(null);
-                  setCatFilter(val);
-                  setActiveId(null);
-                  resetTurn();
-                }}
-                className={cn(
-                  "cursor-pointer rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors",
-                  catFilter === val
-                    ? "border-primary bg-primary/10 font-semibold text-primary-2"
-                    : "border-line bg-surface text-faint hover:text-ink",
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="flex items-center gap-2">
-            {sprint && !sprint.done && (
-              <span className="chip border-primary/30 bg-primary/10 font-mono text-primary-2 tabular-nums">
-                <Clock size={12} /> {formatTimer(sprint.elapsedSec)} · {sprint.idx + 1}/
-                {sprint.queue.length}
-              </span>
-            )}
-            <button
-              type="button"
-              className="btn-primary px-3.5 py-1.5 text-[12px]"
-              onClick={startWoodpecker}
-              disabled={queueItems.length === 0}
-            >
-              <Zap size={13} /> Woodpecker Run
-            </button>
-          </div>
-        </div>
-
-        {tab === "my" && loading ? (
-          <div className="flex items-center justify-center gap-2 py-16 text-xs text-faint">
-            <Spinner size={15} /> Loading drills…
-          </div>
-        ) : sprint?.done ? (
-          <div className="card mx-auto max-w-md p-8 text-center">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-primary/15 text-primary">
-              <Flame size={24} />
-            </div>
-            <h2 className="text-xl font-extrabold text-ink">Woodpecker Cycle Complete</h2>
-            <p className="mt-1.5 text-xs text-muted">
-              {sprint.solvedClean}/{sprint.queue.length} solved cleanly on the first try in{" "}
-              <strong className="font-mono text-ink">{formatTimer(sprint.elapsedSec)}</strong>.
-            </p>
-            <div className="mt-5 flex justify-center gap-2">
-              <button
-                type="button"
-                className="btn-primary px-4 py-2 text-xs"
-                onClick={startWoodpecker}
-              >
-                <RotateCcw size={13} /> Run again faster
-              </button>
-              <button
-                type="button"
-                className="btn-soft px-4 py-2 text-xs"
-                onClick={() => setSprint(null)}
-              >
-                Back to drills
-              </button>
-            </div>
-          </div>
-        ) : tab === "my" && drills.length === 0 ? (
-          <div className="card flex flex-col items-center gap-2.5 px-6 py-16 text-center">
-            <CheckCircle2 size={24} className="text-primary" />
-            <div className="text-[15px] font-bold text-ink">No personal drills yet</div>
-            <p className="max-w-md text-xs leading-relaxed text-muted">
-              Analyze a game (selecting which side you played), run a 100-Game Scan above, or start
-              right now with the curated <strong>Starter Pack</strong>.
-            </p>
-            <div className="mt-2 flex flex-wrap justify-center gap-2">
-              <button
-                type="button"
-                className="btn-primary px-4 py-2 text-xs"
-                onClick={() => {
-                  setTab("starter");
-                  setActiveId(null);
-                  resetTurn();
-                }}
-              >
-                <Sparkles size={14} /> Open Starter Pack ({STARTER_DRILLS.length})
-              </button>
-              <button
-                type="button"
-                className="btn-soft px-4 py-2 text-xs"
-                onClick={() => void navigate({ to: "/analyze" })}
-              >
-                <ScanSearch size={14} /> Analyze a game
-              </button>
-            </div>
-          </div>
-        ) : !active ? (
-          <div className="card px-6 py-12 text-center text-xs text-muted">
-            No drills match this filter. Try switching to “All” or another theme.
-          </div>
         ) : (
-          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_390px]">
-            {/* Board column */}
-            <div className="mx-auto w-full max-w-[660px] xl:max-w-[min(640px,calc(100dvh-280px))]">
-              <Board
-                fen={boardFen}
-                orientation={orientation}
-                highlights={boardHighlights}
-                arrows={arrows}
-                fxSquare={exploreMode ? null : fxSquare}
-                movable={
-                  exploreMode
-                    ? "both"
-                    : status === "solved" || status === "revealed"
-                      ? "none"
-                      : active.color
-                }
-                onMove={onMove}
-                getDests={getDests}
-                coords
-              />
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
+          <>
+            {/* Header + KPI strip */}
+            <div className="card mb-4 p-5">
+              <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                <CoachAvatar
+                  flat
+                  mood={coachMood}
+                  message={coachMessage}
+                  spokenText={coachSpoken}
+                  autoSpeak
+                  speakKey={coachSpeakKey}
+                  sublabel={
+                    tab === "starter"
+                      ? "Starter Pack · Pattern Coach"
+                      : "Blunder Gym · Woodpecker Coach"
+                  }
+                  className="max-w-2xl flex-1"
+                />
+                <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="card-2 min-w-0 px-2.5 py-2 text-center">
+                    <div className="truncate text-[9.5px] font-bold tracking-wide text-faint uppercase">
+                      Total
+                    </div>
+                    <div className="text-lg font-extrabold text-ink tabular-nums">
+                      {tab === "starter" ? STARTER_DRILLS.length : stats.total}
+                    </div>
+                  </div>
+                  <div className="card-2 min-w-0 px-2.5 py-2 text-center">
+                    <div className="truncate text-[9.5px] font-bold tracking-wide text-faint uppercase">
+                      Due
+                    </div>
+                    <div className="text-lg font-extrabold text-warn tabular-nums">
+                      {tab === "starter" ? starterFiltered.length : stats.due}
+                    </div>
+                  </div>
+                  <div className="card-2 min-w-0 px-2.5 py-2 text-center">
+                    <div className="truncate text-[9.5px] font-bold tracking-wide text-faint uppercase">
+                      Mastered
+                    </div>
+                    <div className="text-lg font-extrabold text-primary-2 tabular-nums">
+                      {tab === "starter" ? "—" : stats.mastered}
+                    </div>
+                  </div>
+                  <div className="card-2 min-w-0 px-2.5 py-2 text-center">
+                    <div className="truncate text-[9.5px] font-bold tracking-wider text-faint uppercase">
+                      Acc
+                    </div>
+                    <div className="text-lg font-extrabold text-ink tabular-nums">
+                      {tab === "starter"
+                        ? "—"
+                        : stats.accuracy !== null
+                          ? `${stats.accuracy}%`
+                          : "—"}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Filter bar + Woodpecker trigger */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {tab === "my" &&
+                  (
+                    [
+                      ["due", `Due (${stats.due})`],
+                      ["all", `All (${stats.total})`],
+                      ["blunder", "Blunders"],
+                      ["miss", "Misses"],
+                      ["mastered", "Mastered"],
+                    ] as Array<[DrillFilter, string]>
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => {
+                        setSprint(null);
+                        setFilter(val);
+                        setActiveId(null);
+                        resetTurn();
+                      }}
+                      className={cn(
+                        "cursor-pointer rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors",
+                        filter === val && !sprint
+                          ? "border-ink bg-ink font-semibold text-bg"
+                          : "border-line bg-surface text-muted hover:bg-surface-2 hover:text-ink",
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                {(
+                  [
+                    ["all", "All themes"],
+                    ["hanging", "Hanging"],
+                    ["tactics", "Tactics"],
+                    ["opening", "Opening"],
+                    ...(tab === "my" ? [["conversion", "Blown wins"]] : []),
+                    ["endgame", "Endgame"],
+                    ...(tab === "my" ? [["time", "Time trouble"]] : []),
+                  ] as Array<[CatFilter, string]>
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => {
+                      setSprint(null);
+                      setCatFilter(val);
+                      setActiveId(null);
+                      resetTurn();
+                    }}
+                    className={cn(
+                      "cursor-pointer rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors",
+                      catFilter === val
+                        ? "border-primary bg-primary/10 font-semibold text-primary-2"
+                        : "border-line bg-surface text-faint hover:text-ink",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                {sprint && !sprint.done && (
+                  <span className="chip border-primary/30 bg-primary/10 font-mono text-primary-2 tabular-nums">
+                    <Clock size={12} /> {formatTimer(sprint.elapsedSec)} · {sprint.idx + 1}/
+                    {sprint.queue.length}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="btn-primary px-3.5 py-1.5 text-[12px]"
+                  onClick={startWoodpecker}
+                  disabled={queueItems.length === 0}
+                >
+                  <Zap size={13} /> Woodpecker Run
+                </button>
+              </div>
+            </div>
+
+            {tab === "my" && loading ? (
+              <div className="flex items-center justify-center gap-2 py-16 text-xs text-faint">
+                <Spinner size={15} /> Loading drills…
+              </div>
+            ) : sprint?.done ? (
+              <div className="card mx-auto max-w-md p-8 text-center">
+                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-primary/15 text-primary">
+                  <Flame size={24} />
+                </div>
+                <h2 className="text-xl font-extrabold text-ink">Woodpecker Cycle Complete</h2>
+                <p className="mt-1.5 text-xs text-muted">
+                  {sprint.solvedClean}/{sprint.queue.length} solved cleanly on the first try in{" "}
+                  <strong className="font-mono text-ink">{formatTimer(sprint.elapsedSec)}</strong>.
+                </p>
+                <div className="mt-5 flex justify-center gap-2">
                   <button
                     type="button"
-                    className="btn-soft px-3 py-1.5 text-xs"
-                    disabled={exploreMode || status === "solved" || status === "revealed"}
-                    onClick={() => setHintStep((h) => (h === 0 ? 1 : 2))}
+                    className="btn-primary px-4 py-2 text-xs"
+                    onClick={startWoodpecker}
                   >
-                    <Lightbulb size={13} className="text-brilliant" />{" "}
-                    {hintStep === 0 ? "Hint" : hintStep === 1 ? "Show arrow" : "Hint shown"}
+                    <RotateCcw size={13} /> Run again faster
                   </button>
                   <button
                     type="button"
-                    className="btn-soft px-3 py-1.5 text-xs"
-                    disabled={exploreMode || status === "solved" || status === "revealed"}
+                    className="btn-soft px-4 py-2 text-xs"
+                    onClick={() => setSprint(null)}
+                  >
+                    Back to drills
+                  </button>
+                </div>
+              </div>
+            ) : tab === "my" && drills.length === 0 ? (
+              <div className="card flex flex-col items-center gap-2.5 px-6 py-16 text-center">
+                <CheckCircle2 size={24} className="text-primary" />
+                <div className="text-[15px] font-bold text-ink">No personal drills yet</div>
+                <p className="max-w-md text-xs leading-relaxed text-muted">
+                  Analyze a game (selecting which side you played), run a 100-Game Scan above, or
+                  start right now with the curated <strong>Starter Pack</strong>.
+                </p>
+                <div className="mt-2 flex flex-wrap justify-center gap-2">
+                  <button
+                    type="button"
+                    className="btn-primary px-4 py-2 text-xs"
                     onClick={() => {
-                      if (!activeId) setActiveId(active.id);
-                      setStatus("revealed");
-                      setFailedThisTry(true);
-                      if (tab === "my") void recordMyAttempt(active.id, false);
+                      setTab("starter");
+                      setActiveId(null);
+                      resetTurn();
                     }}
                   >
-                    Show answer
+                    <Sparkles size={14} /> Open Starter Pack ({STARTER_DRILLS.length})
                   </button>
                   <button
                     type="button"
-                    className={cn(
-                      "btn-soft px-3 py-1.5 text-xs",
-                      showAnalysis && "border-primary/50 bg-primary/10 text-primary-2",
-                    )}
-                    onClick={() => setShowAnalysis((v) => !v)}
+                    className="btn-soft px-4 py-2 text-xs"
+                    onClick={() => void navigate({ to: "/analyze" })}
                   >
-                    <Cpu size={13} /> Analyze
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-primary px-3 py-1.5 text-xs"
-                    onClick={advance}
-                  >
-                    <SkipForward size={13} />{" "}
-                    {status === "solved" || status === "revealed" ? "Next" : "Skip"}
-                  </button>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    className={cn("icon-btn", showRadar && "border-warn/50 bg-warn/10 text-warn")}
-                    onClick={() => setShowRadar((v) => !v)}
-                    aria-label="Toggle hanging piece radar"
-                    title="Hanging-piece & threat radar"
-                  >
-                    <Radar size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() =>
-                      setOrientationOverride(orientation === "white" ? "black" : "white")
-                    }
-                    aria-label="Flip board"
-                    title="Flip board"
-                  >
-                    <ArrowUpDown size={15} />
+                    <ScanSearch size={14} /> Analyze a game
                   </button>
                 </div>
               </div>
-            </div>
-
-            {/* Drill sidebar */}
-            <div className="flex flex-col gap-3">
-              <div className="card p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+            ) : !active ? (
+              <div className="card px-6 py-12 text-center text-xs text-muted">
+                No drills match this filter. Try switching to “All” or another theme.
+              </div>
+            ) : (
+              <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_390px]">
+                {/* Board column */}
+                <div className="mx-auto w-full max-w-[660px] xl:max-w-[min(640px,calc(100dvh-280px))]">
+                  <Board
+                    fen={boardFen}
+                    orientation={orientation}
+                    highlights={boardHighlights}
+                    arrows={arrows}
+                    fxSquare={exploreMode || blunderPreviewInfo ? null : fxSquare}
+                    movable={
+                      blunderPreviewInfo
+                        ? "none"
+                        : exploreMode
+                          ? "both"
+                          : status === "solved" || status === "revealed"
+                            ? "none"
+                            : active.color
+                    }
+                    onMove={onMove}
+                    getDests={getDests}
+                    coords
+                  />
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {activeStarter ? (
-                        <span className="chip border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary-2 uppercase">
-                          {activeStarter.theme}
-                        </span>
-                      ) : activeMy ? (
-                        <>
-                          <span
-                            className={cn(
-                              "chip px-2 py-0.5 text-[10px] font-bold uppercase",
-                              activeMy.classification === "blunder"
-                                ? "border-danger/30 bg-danger/10 text-danger"
-                                : "border-warn/30 bg-warn/10 text-warn",
-                            )}
-                          >
-                            {activeMy.classification}
-                          </span>
-                          <span className="chip px-2 py-0.5 text-[10px] tabular-nums">
-                            -{Math.round(activeMy.winLoss)}%
-                          </span>
-                          <span className="chip px-2 py-0.5 text-[10px] capitalize">
-                            {activeMy.category ?? "tactics"}
-                          </span>
-                        </>
-                      ) : null}
-                    </div>
-                    <div className="mt-2 truncate text-[13.5px] font-bold text-ink">
-                      {active.title}
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-faint">
-                      {active.color === "w" ? "White" : "Black"} to move
-                      {activeMy
-                        ? ` · Move ${Math.ceil(activeMy.ply / 2)}${activeMy.openingName ? ` · ${activeMy.openingName}` : ""}`
-                        : ""}
-                    </div>
-                  </div>
-                  {activeMy && (
-                    <button
-                      type="button"
-                      className="icon-btn h-7 w-7"
-                      onClick={() => void removeActive()}
-                      title="Delete drill"
-                      aria-label="Delete drill"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  )}
-                </div>
-
-                {activeMy && (
-                  <div className="mt-3">
-                    <div className="mb-1 flex justify-between text-[10.5px] text-faint">
-                      <span>Mastery streak</span>
-                      <span className="tabular-nums">{activeMy.streak}/3 clean</span>
-                    </div>
-                    <ProgressBar value={(Math.min(3, activeMy.streak) / 3) * 100} />
-                  </div>
-                )}
-
-                {activeMy?.gameId && (
-                  <button
-                    type="button"
-                    className="btn-soft mt-3 w-full px-3 py-1.5 text-xs"
-                    onClick={() =>
-                      void navigate({
-                        to: "/analyze",
-                        search: { game: activeMy.gameId ?? undefined, ply: String(activeMy.ply) },
-                      })
-                    }
-                  >
-                    <ScanSearch size={13} /> Open full game in Analyze
-                  </button>
-                )}
-              </div>
-
-              {/* Inline Stockfish Analysis + Explore Drawer */}
-              {showAnalysis && (
-                <div className="card p-4">
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5 text-[12px] font-semibold text-ink">
-                      <Cpu size={13} className="text-primary" /> Stockfish 19 Lines
-                      {evalBusy && <Spinner size={12} />}
-                    </span>
-                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        className="btn-soft px-3 py-1.5 text-xs"
+                        disabled={exploreMode || status === "solved" || status === "revealed"}
+                        onClick={() => setHintStep((h) => (h === 0 ? 1 : 2))}
+                      >
+                        <Lightbulb size={13} className="text-brilliant" />{" "}
+                        {hintStep === 0 ? "Hint" : hintStep === 1 ? "Show arrow" : "Hint shown"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-soft px-3 py-1.5 text-xs"
+                        disabled={exploreMode || status === "solved" || status === "revealed"}
+                        onClick={() => {
+                          if (!activeId) setActiveId(active.id);
+                          setPreviewBlunder(false);
+                          setStatus("revealed");
+                          setFailedThisTry(true);
+                          if (tab === "my") void recordMyAttempt(active.id, false);
+                        }}
+                      >
+                        Show answer
+                      </button>
                       <button
                         type="button"
                         className={cn(
-                          "btn-soft px-2 py-1 text-[10.5px]",
-                          exploreMode && "border-primary bg-primary/10 text-primary-2",
+                          "btn-soft px-3 py-1.5 text-xs",
+                          showAnalysis && "border-primary/50 bg-primary/10 text-primary-2",
                         )}
-                        onClick={() => {
-                          if (!exploreMode) {
-                            setExploreFen(active.fenBefore);
-                            setExploreMode(true);
-                          } else {
-                            setExploreMode(false);
-                            setExploreFen(null);
-                          }
-                        }}
+                        onClick={() => setShowAnalysis((v) => !v)}
                       >
-                        {exploreMode ? "Exit explore" : "Explore moves"}
+                        <Cpu size={13} /> Analyze
                       </button>
-                      {exploreMode && exploreFen !== active.fenBefore && (
+                      <button
+                        type="button"
+                        className="btn-primary px-3 py-1.5 text-xs"
+                        onClick={advance}
+                      >
+                        <SkipForward size={13} />{" "}
+                        {status === "solved" || status === "revealed" ? "Next" : "Skip"}
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        className={cn(
+                          "icon-btn",
+                          showRadar && "border-warn/50 bg-warn/10 text-warn",
+                        )}
+                        onClick={() => setShowRadar((v) => !v)}
+                        aria-label="Toggle hanging piece radar"
+                        title="Hanging-piece & threat radar"
+                      >
+                        <Radar size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() =>
+                          setOrientationOverride(orientation === "white" ? "black" : "white")
+                        }
+                        aria-label="Flip board"
+                        title="Flip board"
+                      >
+                        <ArrowUpDown size={15} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Drill sidebar */}
+                <div className="flex flex-col gap-3">
+                  <div className="card p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {activeStarter ? (
+                            <span className="chip border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary-2 uppercase">
+                              {activeStarter.theme}
+                            </span>
+                          ) : activeMy ? (
+                            <>
+                              <span
+                                className={cn(
+                                  "chip px-2 py-0.5 text-[10px] font-bold uppercase",
+                                  activeMy.classification === "blunder"
+                                    ? "border-danger/30 bg-danger/10 text-danger"
+                                    : "border-warn/30 bg-warn/10 text-warn",
+                                )}
+                              >
+                                {activeMy.classification}
+                              </span>
+                              <span className="chip px-2 py-0.5 text-[10px] tabular-nums">
+                                -{Math.round(activeMy.winLoss)}%
+                              </span>
+                              <span className="chip px-2 py-0.5 text-[10px]">
+                                {DRILL_CATEGORY_META[activeMy.category ?? "tactics"]?.shortLabel ??
+                                  activeMy.category}
+                              </span>
+                            </>
+                          ) : null}
+                        </div>
+                        <div className="mt-2 truncate text-[13.5px] font-bold text-ink">
+                          {active.title}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-faint">
+                          {active.color === "w" ? "White" : "Black"} to move
+                          {activeMy
+                            ? ` · Move ${Math.ceil(activeMy.ply / 2)}${activeMy.openingName ? ` · ${activeMy.openingName}` : ""}`
+                            : ""}
+                        </div>
+                      </div>
+                      {activeMy && (
                         <button
                           type="button"
-                          className="icon-btn h-6 w-6"
-                          onClick={() => setExploreFen(active.fenBefore)}
-                          title="Reset position"
-                          aria-label="Reset position"
+                          className="icon-btn h-7 w-7"
+                          onClick={() => void removeActive()}
+                          title="Delete drill"
+                          aria-label="Delete drill"
                         >
-                          <RotateCcw size={11} />
+                          <Trash2 size={13} />
                         </button>
                       )}
                     </div>
-                  </div>
-                  {engineEval?.lines.length ? (
-                    <div className="flex flex-col gap-1.5">
-                      {engineEval.lines.slice(0, 3).map((ln) => (
-                        <div
-                          key={ln.multipv}
-                          className="rounded-lg border border-line bg-bg-2 px-2.5 py-2"
-                        >
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="font-bold text-ink">
-                              {uciToSan(boardFen, ln.pv[0]) ?? ln.pv[0]}
-                            </span>
-                            <span className="font-mono font-semibold text-primary-2 tabular-nums">
-                              {formatScore(ln.score, true, turnSide)} · d{ln.depth}
-                            </span>
+
+                    {activeMy && (
+                      <div className="mt-3 rounded-lg border border-line bg-bg-2 p-2.5">
+                        <div className="grid grid-cols-2 gap-2 text-[11px]">
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-bold tracking-wide text-faint uppercase">
+                              In your game
+                            </div>
+                            <div className="mt-0.5 font-mono text-[13px] font-bold text-danger">
+                              {activeMy.playedSan}
+                              <span className="ml-1 text-[10.5px] font-normal text-muted tabular-nums">
+                                -{Math.round(activeMy.winLoss)}%
+                              </span>
+                            </div>
                           </div>
-                          <div className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                            {pvLineText(pvToSan(boardFen, ln.pv, 8), boardFen)}
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-bold tracking-wide text-faint uppercase">
+                              Better move
+                            </div>
+                            <div
+                              className={cn(
+                                "mt-0.5 font-mono text-[13px] font-bold",
+                                status === "solved" || status === "revealed"
+                                  ? "text-primary-2"
+                                  : "text-faint",
+                              )}
+                            >
+                              {status === "solved" || status === "revealed"
+                                ? activeMy.bestSan
+                                : "Find it →"}
+                            </div>
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="text-[11.5px] text-faint">
-                      {engineStatus === "ready"
-                        ? "Calculating top continuations…"
-                        : "Engine loading…"}
+                        {activeMy.playedUci && activeMy.playedUci.length >= 4 && (
+                          <button
+                            type="button"
+                            className={cn(
+                              "btn-soft mt-2.5 w-full px-3 py-1.5 text-[11.5px]",
+                              previewBlunder && "border-danger/50 bg-danger/10 text-danger",
+                            )}
+                            onClick={() => {
+                              setExploreMode(false);
+                              setExploreFen(null);
+                              setPreviewBlunder((v) => !v);
+                            }}
+                          >
+                            {previewBlunder
+                              ? "Back to puzzle position"
+                              : "Preview my mistake on board"}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {activeMy && (
+                      <div className="mt-3">
+                        <div className="mb-1 flex justify-between text-[10.5px] text-faint">
+                          <span>Mastery streak</span>
+                          <span className="tabular-nums">{activeMy.streak}/3 clean</span>
+                        </div>
+                        <ProgressBar value={(Math.min(3, activeMy.streak) / 3) * 100} />
+                      </div>
+                    )}
+
+                    {activeMy?.gameId && (
+                      <button
+                        type="button"
+                        className="btn-soft mt-3 w-full px-3 py-1.5 text-xs"
+                        onClick={() =>
+                          void navigate({
+                            to: "/analyze",
+                            search: {
+                              game: activeMy.gameId ?? undefined,
+                              ply: String(activeMy.ply),
+                            },
+                          })
+                        }
+                      >
+                        <ScanSearch size={13} /> Open full game in Analyze
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Inline Stockfish Analysis + Explore Drawer */}
+                  {showAnalysis && (
+                    <div className="card p-4">
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 text-[12px] font-semibold text-ink">
+                          <Cpu size={13} className="text-primary" /> Stockfish 19 Lines
+                          {evalBusy && <Spinner size={12} />}
+                        </span>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            className={cn(
+                              "btn-soft px-2 py-1 text-[10.5px]",
+                              exploreMode && "border-primary bg-primary/10 text-primary-2",
+                            )}
+                            onClick={() => {
+                              if (!exploreMode) {
+                                setExploreFen(active.fenBefore);
+                                setExploreMode(true);
+                              } else {
+                                setExploreMode(false);
+                                setExploreFen(null);
+                              }
+                            }}
+                          >
+                            {exploreMode ? "Exit explore" : "Explore moves"}
+                          </button>
+                          {exploreMode && exploreFen !== active.fenBefore && (
+                            <button
+                              type="button"
+                              className="icon-btn h-6 w-6"
+                              onClick={() => setExploreFen(active.fenBefore)}
+                              title="Reset position"
+                              aria-label="Reset position"
+                            >
+                              <RotateCcw size={11} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {engineEval?.lines.length ? (
+                        <div className="flex flex-col gap-1.5">
+                          {engineEval.lines.slice(0, 3).map((ln) => (
+                            <div
+                              key={ln.multipv}
+                              className="rounded-lg border border-line bg-bg-2 px-2.5 py-2"
+                            >
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="font-bold text-ink">
+                                  {uciToSan(boardFen, ln.pv[0]) ?? ln.pv[0]}
+                                </span>
+                                <span className="font-mono font-semibold text-primary-2 tabular-nums">
+                                  {formatScore(ln.score, true, turnSide)} · d{ln.depth}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                                {pvLineText(pvToSan(boardFen, ln.pv, 8), boardFen)}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-[11.5px] text-faint">
+                          {engineStatus === "ready"
+                            ? "Calculating top continuations…"
+                            : "Engine loading…"}
+                        </div>
+                      )}
                     </div>
                   )}
-                </div>
-              )}
 
-              <div className="card overflow-hidden">
-                <div className="border-b border-line px-4 py-2.5 text-[12px] font-semibold text-ink">
-                  Queue ({queueItems.length})
-                </div>
-                <div className="max-h-[300px] divide-y divide-line overflow-y-auto">
-                  {queueItems.slice(0, 60).map((d) => {
-                    const isAct = active.id === d.id;
-                    const isMy = "playedSan" in d;
-                    return (
-                      <button
-                        key={d.id}
-                        type="button"
-                        onClick={() => selectDrill(d.id)}
-                        className={cn(
-                          "flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2 text-left transition-colors",
-                          isAct ? "bg-surface-2" : "hover:bg-surface-2/60",
-                        )}
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate text-[12.5px] font-semibold text-ink">
-                            {isMy ? `${Math.ceil(d.ply / 2)}. ${d.playedSan} · ` : ""}
-                            {d.title}
-                          </div>
-                          <div className="text-[10.5px] text-faint">
-                            {isMy
-                              ? `-${Math.round(d.winLoss)}% · ${d.category ?? "tactics"} · ${d.mastered ? "Mastered" : `Streak ${d.streak}/3`}`
-                              : `${d.theme} · ${d.color === "w" ? "White" : "Black"}`}
-                          </div>
-                        </div>
-                        <span
-                          className={cn(
-                            "h-2 w-2 shrink-0 rounded-full",
-                            isMy
-                              ? d.mastered
-                                ? "bg-primary"
-                                : d.classification === "blunder"
-                                  ? "bg-danger"
-                                  : "bg-warn"
-                              : "bg-primary",
-                          )}
-                        />
-                      </button>
-                    );
-                  })}
+                  <div className="card overflow-hidden">
+                    <div className="border-b border-line px-4 py-2.5 text-[12px] font-semibold text-ink">
+                      Queue ({queueItems.length})
+                    </div>
+                    <div className="max-h-[300px] divide-y divide-line overflow-y-auto">
+                      {queueItems.slice(0, 60).map((d) => {
+                        const isAct = active.id === d.id;
+                        const isMy = "playedSan" in d;
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => selectDrill(d.id)}
+                            className={cn(
+                              "flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2 text-left transition-colors",
+                              isAct ? "bg-surface-2" : "hover:bg-surface-2/60",
+                            )}
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate text-[12.5px] font-semibold text-ink">
+                                {isMy ? `${Math.ceil(d.ply / 2)}. ${d.playedSan} · ` : ""}
+                                {d.title}
+                              </div>
+                              <div className="text-[10.5px] text-faint">
+                                {isMy
+                                  ? `-${Math.round(d.winLoss)}% · ${d.category ?? "tactics"} · ${d.mastered ? "Mastered" : `Streak ${d.streak}/3`}`
+                                  : `${d.theme} · ${d.color === "w" ? "White" : "Black"}`}
+                              </div>
+                            </div>
+                            <span
+                              className={cn(
+                                "h-2 w-2 shrink-0 rounded-full",
+                                isMy
+                                  ? d.mastered
+                                    ? "bg-primary"
+                                    : d.classification === "blunder"
+                                      ? "bg-danger"
+                                      : "bg-warn"
+                                  : "bg-primary",
+                              )}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
-          </div>
+            )}
+          </>
         )}
 
         {pendingPromo && active && (

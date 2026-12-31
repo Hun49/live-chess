@@ -99,7 +99,7 @@ export interface OpeningProgressItem {
   lastPracticedAt: number | null;
 }
 
-export type DrillCategory = "hanging" | "tactics" | "opening" | "endgame" | "time";
+export type DrillCategory = "hanging" | "tactics" | "opening" | "endgame" | "conversion" | "time";
 
 export interface BlunderDrillItem {
   id: string;
@@ -126,6 +126,38 @@ export interface BlunderDrillItem {
   createdAt: number;
 }
 
+export interface PhaseStat {
+  moves: number;
+  accSum: number;
+  lossSum: number;
+  mistakes: number;
+  blunders: number;
+  misses: number;
+}
+
+export interface ColorStat {
+  games: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  accSum: number;
+}
+
+export interface OpeningStat {
+  name: string;
+  games: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  mistakes: number;
+}
+
+export interface RecentAccPoint {
+  label: string;
+  acc: number;
+  result: "win" | "draw" | "loss";
+}
+
 export interface WeaknessReport {
   gamesScanned: number;
   totalUserMoves: number;
@@ -141,6 +173,30 @@ export interface WeaknessReport {
   endgameAccSum: number;
   endgameGames: number;
   accSum: number;
+  phaseStats?: {
+    opening: PhaseStat;
+    middlegame: PhaseStat;
+    endgame: PhaseStat;
+  };
+  colorStats?: {
+    w: ColorStat;
+    b: ColorStat;
+  };
+  results?: {
+    wins: number;
+    draws: number;
+    losses: number;
+  };
+  conversion?: {
+    opportunities: number;
+    converted: number;
+    blown: number;
+  };
+  topOpenings?: OpeningStat[];
+  recentAccs?: RecentAccPoint[];
+  totalMistakes?: number;
+  totalBlunders?: number;
+  totalMisses?: number;
 }
 
 export interface WeaknessScanState {

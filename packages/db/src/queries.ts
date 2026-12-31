@@ -111,6 +111,7 @@ export function serializeDrill(r: RawDrillRow) {
     r.category === "hanging" ||
     r.category === "opening" ||
     r.category === "endgame" ||
+    r.category === "conversion" ||
     r.category === "time"
       ? r.category
       : ("tactics" as const);
@@ -366,7 +367,7 @@ export async function harvestDrillRows(
       color: "w" | "b";
       classification: "blunder" | "miss" | "mistake";
       winLoss: number;
-      category?: "hanging" | "tactics" | "opening" | "endgame" | "time" | undefined;
+      category?: "hanging" | "tactics" | "opening" | "endgame" | "conversion" | "time" | undefined;
     }>;
   },
 ) {
