@@ -1,5 +1,6 @@
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { SEO_ROUTES, buildRobotsTxt, buildSitemapXml, injectRouteSeo } from "../src/routes/seo.js";
 
 const BASE = "http://localhost:8787";
 
@@ -206,5 +207,81 @@ describe("Live Chess Workers API (Miniflare + D1)", () => {
       body: JSON.stringify({ type: "analysis", title: "Huge", pgn: "a".repeat(1_600_000) }),
     });
     expect(res.status).toBe(413);
+  });
+
+  it("serves robots.txt and sitemap.xml with long-lived edge cache headers", async () => {
+    const robotsRes = await SELF.fetch(`${BASE}/robots.txt`);
+    expect(robotsRes.status).toBe(200);
+    expect(robotsRes.headers.get("content-type")).toContain("text/plain");
+    expect(robotsRes.headers.get("cache-control")).toContain("s-maxage=86400");
+    const robots = await robotsRes.text();
+    expect(robots).toContain("Disallow: /api/");
+    expect(robots).toContain("Disallow: /history");
+    expect(robots).toContain(`Sitemap: ${BASE}/sitemap.xml`);
+
+    const sitemapRes = await SELF.fetch(`${BASE}/sitemap.xml`);
+    expect(sitemapRes.status).toBe(200);
+    expect(sitemapRes.headers.get("content-type")).toContain("application/xml");
+    const xml = await sitemapRes.text();
+    expect(xml).toContain(`<loc>${BASE}/</loc>`);
+    expect(xml).toContain(`<loc>${BASE}/analyze</loc>`);
+    expect(xml).toContain(`<loc>${BASE}/drills</loc>`);
+    expect(xml).not.toContain("/history");
+    expect(xml).not.toContain("/settings");
+  });
+
+  it("injects Edge SSR metadata, JSON-LD, semantic fallback, and noindex cleanly", () => {
+    const template = `<!doctype html><html><head>
+      <meta
+        name="description"
+        content="Old description"
+      />
+      <title>Old</title>
+    </head><body><div id="root"></div></body></html>`;
+
+    const homeHtml = injectRouteSeo(template, SEO_ROUTES["/"]!, "https://example.com");
+    expect(homeHtml).toContain("<title>Live Chess — Free Stockfish 19 Game Analyzer");
+    expect(homeHtml).toContain('rel="canonical" href="https://example.com/"');
+    expect(homeHtml).toContain('property="og:title"');
+    expect(homeHtml).toContain('name="twitter:card" content="summary"');
+    expect(homeHtml).toContain('"@type":"WebApplication"');
+    expect(homeHtml).toContain('data-edge-ssr="true"');
+    expect(homeHtml).toContain("<h1>Live Chess — Analyze. Train. Climb.</h1>".replace("<h1>", ""));
+    expect(homeHtml).toContain("index, follow");
+
+    const privateHtml = injectRouteSeo(template, SEO_ROUTES["/history"]!, "https://example.com");
+    expect(privateHtml).toContain('content="noindex, follow"');
+    expect(privateHtml).not.toContain('"@type":"WebApplication"');
+
+    const paramHtml = injectRouteSeo(template, SEO_ROUTES["/analyze"]!, "https://example.com", {
+      forceNoIndex: true,
+    });
+    expect(paramHtml).toContain('content="noindex, follow"');
+    expect(buildRobotsTxt("https://example.com")).toContain(
+      "Sitemap: https://example.com/sitemap.xml",
+    );
+    expect(buildSitemapXml("https://example.com", "2026-12-31")).toContain(
+      "<lastmod>2026-12-31</lastmod>",
+    );
+  });
+
+  it("sets Edge SSR cache-control and X-Robots-Tag headers per route", async () => {
+    const pub = await SELF.fetch(`${BASE}/drills`);
+    expect(pub.status).toBe(200);
+    expect(pub.headers.get("content-type")).toContain("text/html");
+    expect(pub.headers.get("cache-control")).toContain("s-maxage=300");
+    expect(pub.headers.get("vary")).toContain("Accept-Encoding");
+    expect(pub.headers.get("x-robots-tag")).toBeNull();
+    expect(await pub.text()).toContain("Player Insights &amp; Targeted Drills");
+
+    const priv = await SELF.fetch(`${BASE}/settings`);
+    expect(priv.status).toBe(200);
+    expect(priv.headers.get("x-robots-tag")).toBe("noindex, follow");
+    expect(priv.headers.get("cache-control")).toBe("private, no-cache");
+
+    const deep = await SELF.fetch(`${BASE}/analyze?fen=8/8/8/8/8/8/8/4K2k`);
+    expect(deep.status).toBe(200);
+    expect(deep.headers.get("x-robots-tag")).toBe("noindex, follow");
+    expect(deep.headers.get("cache-control")).toBe("private, no-cache");
   });
 });

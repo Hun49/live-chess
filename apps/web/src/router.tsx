@@ -5,7 +5,6 @@ import {
   createRouter,
   lazyRouteComponent,
 } from "@tanstack/react-router";
-import { z } from "zod";
 import { Shell } from "@/components/Shell";
 import { Spinner } from "@/components/common";
 import HomePage from "@/pages/Home";
@@ -18,11 +17,24 @@ export interface TrainNavState {
   autoStart?: boolean;
 }
 
-const analyzeSearchSchema = z.object({
-  game: z.string().max(128).optional(),
-  fen: z.string().max(160).optional(),
-  ply: z.string().max(16).optional(),
-});
+function asBoundedString(val: unknown, max: number): string | undefined {
+  return typeof val === "string" && val.length > 0 && val.length <= max ? val : undefined;
+}
+
+function parseAnalyzeSearch(search: Record<string, unknown>): {
+  game?: string;
+  fen?: string;
+  ply?: string;
+} {
+  const out: { game?: string; fen?: string; ply?: string } = {};
+  const game = asBoundedString(search.game, 128);
+  const fen = asBoundedString(search.fen, 160);
+  const ply = asBoundedString(search.ply, 16);
+  if (game !== undefined) out.game = game;
+  if (fen !== undefined) out.fen = fen;
+  if (ply !== undefined) out.ply = ply;
+  return out;
+}
 
 function RouteFallback() {
   return (
@@ -67,7 +79,7 @@ const indexRoute = createRoute({
 const analyzeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/analyze",
-  validateSearch: analyzeSearchSchema,
+  validateSearch: parseAnalyzeSearch,
   component: lazyRouteComponent(() => import("@/pages/Analyze")),
 });
 

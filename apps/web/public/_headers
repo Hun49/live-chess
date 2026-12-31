@@ -11,14 +11,29 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
-/coach/*
-  Cache-Control: public, max-age=31536000, immutable
-
 /engine/*
   Cache-Control: public, max-age=31536000, immutable
 
+/coach/*
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=31536000
+
 /pieces/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=31536000
 
 /sounds/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=31536000
+
+/icons/*
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=31536000
+
+/logo.svg
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=31536000
+
+/theme-init.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/manifest.webmanifest
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
+/sw.js
+  Cache-Control: no-cache, must-revalidate

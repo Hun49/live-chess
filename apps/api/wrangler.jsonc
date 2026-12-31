@@ -9,7 +9,21 @@
     "directory": "../web/dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/engine/stockfish-19.wasm", "/engine/stockfish-19-single.wasm"],
+    "run_worker_first": [
+      "/",
+      "/analyze",
+      "/train",
+      "/drills",
+      "/openings",
+      "/setup",
+      "/history",
+      "/settings",
+      "/robots.txt",
+      "/sitemap.xml",
+      "/api/*",
+      "/engine/stockfish-19.wasm",
+      "/engine/stockfish-19-single.wasm",
+    ],
   },
   "d1_databases": [
     {

@@ -463,6 +463,7 @@ export function Board({
                     className={`board-piece relative z-10 ${fxSquare?.square === sq && fxSquare.kind === "brilliant" ? "board-piece-pop" : ""}`}
                     src={`/pieces/${piece}.svg`}
                     alt=""
+                    decoding="async"
                     draggable={false}
                   />
                 )}

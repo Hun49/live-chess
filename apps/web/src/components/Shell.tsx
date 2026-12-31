@@ -1,4 +1,3 @@
-import { feedbackInputSchema } from "@repo/shared";
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import {
   BarChart3,
@@ -24,11 +23,14 @@ import { useEngine } from "@/context/EngineContext";
 import { useSettings, type ThemeSetting } from "@/context/SettingsContext";
 import { useToast } from "@/context/ToastContext";
 import { stopCoachSpeech } from "@/lib/coach-voice";
-import { preloadSounds, unlockAudio } from "@/lib/sounds";
+import { unlockAudio } from "@/lib/sounds";
 import { submitUserFeedback, trackEvent } from "@/lib/telemetry";
 import { cn } from "@/lib/utils";
 import { Logo, LogoMark } from "./Logo";
+import { RouteSeo } from "./RouteSeo";
 import { Modal, Spinner } from "./common";
+
+const ENGINE_ROUTES = new Set(["/analyze", "/train", "/drills", "/openings", "/setup"]);
 
 const NAV = [
   { to: "/" as const, label: "Overview", icon: House, exact: true },
@@ -138,6 +140,7 @@ export function Shell() {
   const location = useLocation();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { init: initEngine } = useEngine();
   const { settings, update } = useSettings();
   const { toast } = useToast();
 
@@ -154,10 +157,12 @@ export function Shell() {
     stopCoachSpeech();
     setMoreOpen(false);
     trackEvent("page_view", "view", { route: location.pathname });
-  }, [location.pathname]);
+    if (ENGINE_ROUTES.has(location.pathname)) {
+      initEngine();
+    }
+  }, [location.pathname, initEngine]);
 
   useEffect(() => {
-    preloadSounds();
     const onFirstGesture = () => unlockAudio();
     window.addEventListener("pointerdown", onFirstGesture, { once: true });
     window.addEventListener("keydown", onFirstGesture, { once: true });
@@ -174,19 +179,19 @@ export function Shell() {
 
   const sendFeedback = async () => {
     setFbErr(null);
-    const parsed = feedbackInputSchema.safeParse({
-      category: fbCat,
-      rating: fbRating,
-      message: fbMsg,
-      route: location.pathname,
-    });
-    if (!parsed.success) {
-      setFbErr(parsed.error.issues[0]?.message ?? "Write a quick message first.");
+    const trimmed = fbMsg.trim();
+    if (trimmed.length < 3 || trimmed.length > 2000) {
+      setFbErr("Share a quick note (3–2000 characters).");
       return;
     }
     setFbBusy(true);
     try {
-      await submitUserFeedback(parsed.data);
+      await submitUserFeedback({
+        category: fbCat,
+        rating: fbRating,
+        message: trimmed,
+        route: location.pathname,
+      });
       toast("Thanks! Feedback sent to Live Chess.", "success");
       setFbMsg("");
       setFbOpen(false);
@@ -209,6 +214,7 @@ export function Shell() {
 
   return (
     <div className="min-h-dvh overflow-x-clip bg-bg text-ink">
+      <RouteSeo />
       {/* Compact native-feeling header */}
       <header
         className="sticky top-0 z-40 border-b border-line bg-bg/95 pb-2 backdrop-blur-sm lg:pb-2.5"
@@ -231,6 +237,8 @@ export function Shell() {
                 <Link
                   key={item.to}
                   to={item.to}
+                  onPointerEnter={ENGINE_ROUTES.has(item.to) ? () => initEngine() : undefined}
+                  onFocus={ENGINE_ROUTES.has(item.to) ? () => initEngine() : undefined}
                   className={cn(
                     "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] font-medium transition-colors",
                     isActive

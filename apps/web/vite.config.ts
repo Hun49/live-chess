@@ -40,16 +40,23 @@ export default defineConfig({
     target: "es2022",
     outDir: "dist",
     sourcemap: "hidden",
+    cssCodeSplit: true,
+    assetsInlineLimit: 4096,
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
       output: {
+        // Carve out stable vendors & heavy lazy-only dependencies so Rolldown keeps react-store out of form code.
         manualChunks(id) {
           if (id.includes("src/data/openings.json")) return "openings-data";
-          if (id.includes("node_modules/react") || id.includes("node_modules/scheduler")) {
-            return "vendor-react";
-          }
           if (id.includes("node_modules/chess.js")) return "vendor-chess";
-          if (id.includes("node_modules/@tanstack")) return "vendor-tanstack";
+          if (id.includes("node_modules/zod")) return "vendor-zod";
+          if (id.includes("node_modules/lucide-react")) return "vendor-icons";
+          if (id.includes("/@tanstack/react-table/") || id.includes("/@tanstack/table-core/")) {
+            return "tanstack-table";
+          }
+          if (id.includes("/@tanstack/react-store/") || id.includes("/@tanstack/store/")) {
+            return "tanstack-store";
+          }
           return undefined;
         },
       },

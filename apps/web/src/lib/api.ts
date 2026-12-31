@@ -1,4 +1,3 @@
-import { errorEnvelopeSchema } from "@repo/shared";
 import type { AppType } from "api/rpc";
 import { hc } from "hono/client";
 import type { GameSummary } from "@/engine/analysis";
@@ -14,10 +13,17 @@ export const rpc = hc<AppType>(baseUrl, {
 async function parseErrorMessage(res: Response): Promise<string> {
   try {
     const raw: unknown = await res.json();
-    const parsed = errorEnvelopeSchema.safeParse(raw);
-    if (parsed.success) return parsed.data.error.message;
-    if (raw && typeof raw === "object" && "error" in raw && typeof raw.error === "string") {
-      return raw.error;
+    if (raw && typeof raw === "object" && "error" in raw) {
+      const err = (raw as { error: unknown }).error;
+      if (typeof err === "string" && err.length > 0) return err;
+      if (
+        err &&
+        typeof err === "object" &&
+        "message" in err &&
+        typeof (err as { message: unknown }).message === "string"
+      ) {
+        return (err as { message: string }).message;
+      }
     }
   } catch {
     /* non-JSON response */

@@ -64,14 +64,24 @@ const SIZE_CLS = {
   lg: "h-[76px] w-[76px] rounded-2xl",
 };
 
-// Preload all expression sprites once so mood transitions never flash
+// Defer preloading secondary mood sprites until browser idle so initial paint stays instant
 let preloaded = false;
 function preloadCoachSprites() {
-  if (preloaded || typeof Image === "undefined") return;
+  if (preloaded || typeof window === "undefined" || typeof Image === "undefined") return;
   preloaded = true;
-  for (const src of new Set(Object.values(SPRITES))) {
-    const img = new Image();
-    img.src = src;
+  const run = () => {
+    for (const src of new Set(Object.values(SPRITES))) {
+      const img = new Image();
+      img.decoding = "async";
+      img.src = src;
+    }
+  };
+  if ("requestIdleCallback" in window) {
+    (window as Window & { requestIdleCallback: (cb: () => void) => number }).requestIdleCallback(
+      run,
+    );
+  } else {
+    setTimeout(run, 1500);
   }
 }
 
@@ -173,6 +183,9 @@ export function CoachAvatar({
           <img
             src={src}
             alt="Live Chess Coach"
+            width={76}
+            height={76}
+            decoding="async"
             className="h-full w-full object-cover"
             draggable={false}
           />
