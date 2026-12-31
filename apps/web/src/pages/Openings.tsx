@@ -20,7 +20,8 @@ import {
   Swords,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { OPENING_GUIDE_MAP } from "@repo/shared/seo";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { Board } from "@/components/Board";
 import { CoachAvatar, type CoachMood } from "@/components/CoachAvatar";
 import { MoveList } from "@/components/MoveList";
@@ -55,14 +56,16 @@ export default function OpeningsPage() {
   const { engine, status: engineStatus } = useEngine();
   const { toast } = useToast();
   const navigate = useNavigate();
+  const routeParams = useParams({ strict: false }) as { slug?: string };
+  const initialGuide = routeParams.slug ? OPENING_GUIDE_MAP[routeParams.slug] : undefined;
 
   const families = useMemo(() => getOpeningFamilies(), []);
   const [progressMap, setProgressMap] = useState<Map<string, OpeningProgressItem>>(new Map());
   const [openingsTab, setOpeningsTab] = useState<"catalog" | "explorer">("catalog");
 
   // Browse state (Family -> Branch -> Line)
-  const [filter, setFilter] = useState<CatalogFilter>("starter");
-  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<CatalogFilter>(initialGuide ? "all" : "starter");
+  const [query, setQuery] = useState(initialGuide?.name ?? "");
   const [varQuery, setVarQuery] = useState("");
   const [selectedFamily, setSelectedFamily] = useState<OpeningFamily | null>(null);
   const [selectedBranch, setSelectedBranch] = useState<OpeningBranch | null>(null);

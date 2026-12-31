@@ -30,7 +30,10 @@ import { Logo, LogoMark } from "./Logo";
 import { RouteSeo } from "./RouteSeo";
 import { Modal, Spinner } from "./common";
 
-const ENGINE_ROUTES = new Set(["/analyze", "/train", "/drills", "/openings", "/setup"]);
+const ENGINE_ROUTES = ["/analyze", "/train", "/drills", "/openings", "/setup"];
+function isEngineRoute(pathname: string): boolean {
+  return ENGINE_ROUTES.some((r) => pathname === r || pathname.startsWith(`${r}/`));
+}
 
 const NAV = [
   { to: "/" as const, label: "Overview", icon: House, exact: true },
@@ -157,7 +160,7 @@ export function Shell() {
     stopCoachSpeech();
     setMoreOpen(false);
     trackEvent("page_view", "view", { route: location.pathname });
-    if (ENGINE_ROUTES.has(location.pathname)) {
+    if (isEngineRoute(location.pathname)) {
       initEngine();
     }
   }, [location.pathname, initEngine]);
@@ -237,8 +240,8 @@ export function Shell() {
                 <Link
                   key={item.to}
                   to={item.to}
-                  onPointerEnter={ENGINE_ROUTES.has(item.to) ? () => initEngine() : undefined}
-                  onFocus={ENGINE_ROUTES.has(item.to) ? () => initEngine() : undefined}
+                  onPointerEnter={isEngineRoute(item.to) ? () => initEngine() : undefined}
+                  onFocus={isEngineRoute(item.to) ? () => initEngine() : undefined}
                   className={cn(
                     "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] font-medium transition-colors",
                     isActive

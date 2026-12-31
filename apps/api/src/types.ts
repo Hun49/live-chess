@@ -9,6 +9,7 @@ export interface Bindings {
   APP_URL?: string | undefined;
   TRUSTED_ORIGINS?: string | undefined;
   ENVIRONMENT?: string | undefined;
+  GOOGLE_SITE_VERIFICATION?: string | undefined;
 }
 
 export interface AuthUser {

@@ -8,7 +8,7 @@ import { apiRateLimit } from "./middleware/rate-limit.js";
 import { requestId } from "./middleware/request-id.js";
 import { appSecurityHeaders } from "./middleware/security.js";
 import { engine } from "./routes/engine.js";
-import { handleEdgeSsr, handleRobotsTxt, handleSitemapXml } from "./routes/seo.js";
+import { handleEdgeSsr, handleLlmsTxt, handleRobotsTxt, handleSitemapXml } from "./routes/seo.js";
 import type { AppEnv } from "./types.js";
 
 const MAX_BODY_BYTES = 1_500_000;
@@ -68,14 +68,23 @@ export function createApp() {
     .route("/api", apiRoutes)
     .on(["GET", "HEAD"], "/robots.txt", handleRobotsTxt)
     .on(["GET", "HEAD"], "/sitemap.xml", handleSitemapXml)
+    .on(["GET", "HEAD"], "/llms.txt", handleLlmsTxt)
     .on(["GET", "HEAD"], "/", handleEdgeSsr)
     .on(["GET", "HEAD"], "/analyze", handleEdgeSsr)
+    .on(["GET", "HEAD"], "/analyze/", handleEdgeSsr)
     .on(["GET", "HEAD"], "/train", handleEdgeSsr)
+    .on(["GET", "HEAD"], "/train/", handleEdgeSsr)
     .on(["GET", "HEAD"], "/drills", handleEdgeSsr)
+    .on(["GET", "HEAD"], "/drills/", handleEdgeSsr)
     .on(["GET", "HEAD"], "/openings", handleEdgeSsr)
+    .on(["GET", "HEAD"], "/openings/", handleEdgeSsr)
+    .on(["GET", "HEAD"], "/openings/*", handleEdgeSsr)
     .on(["GET", "HEAD"], "/setup", handleEdgeSsr)
+    .on(["GET", "HEAD"], "/setup/", handleEdgeSsr)
     .on(["GET", "HEAD"], "/history", handleEdgeSsr)
+    .on(["GET", "HEAD"], "/history/", handleEdgeSsr)
     .on(["GET", "HEAD"], "/settings", handleEdgeSsr)
+    .on(["GET", "HEAD"], "/settings/", handleEdgeSsr)
     .all("/api/*", (c) =>
       c.json(
         {

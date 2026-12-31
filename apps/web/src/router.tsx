@@ -101,6 +101,12 @@ const openingsRoute = createRoute({
   component: lazyRouteComponent(() => import("@/pages/Openings")),
 });
 
+const openingGuideRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/openings/$slug",
+  component: lazyRouteComponent(() => import("@/pages/Openings")),
+});
+
 const setupRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/setup",
@@ -125,6 +131,7 @@ const routeTree = rootRoute.addChildren([
   trainRoute,
   drillsRoute,
   openingsRoute,
+  openingGuideRoute,
   setupRoute,
   historyRoute,
   settingsRoute,

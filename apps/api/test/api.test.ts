@@ -243,8 +243,10 @@ describe("Live Chess Workers API (Miniflare + D1)", () => {
     expect(homeHtml).toContain("<title>Live Chess — Free Stockfish 19 Game Analyzer");
     expect(homeHtml).toContain('rel="canonical" href="https://example.com/"');
     expect(homeHtml).toContain('property="og:title"');
-    expect(homeHtml).toContain('name="twitter:card" content="summary"');
+    expect(homeHtml).toContain('name="twitter:card" content="summary_large_image"');
     expect(homeHtml).toContain('"@type":"WebApplication"');
+    expect(homeHtml).toContain('"@type":"FAQPage"');
+    expect(homeHtml).toContain('hreflang="en"');
     expect(homeHtml).toContain('data-edge-ssr="true"');
     expect(homeHtml).toContain("<h1>Live Chess — Analyze. Train. Climb.</h1>".replace("<h1>", ""));
     expect(homeHtml).toContain("index, follow");
@@ -269,9 +271,9 @@ describe("Live Chess Workers API (Miniflare + D1)", () => {
     const pub = await SELF.fetch(`${BASE}/drills`);
     expect(pub.status).toBe(200);
     expect(pub.headers.get("content-type")).toContain("text/html");
-    expect(pub.headers.get("cache-control")).toContain("s-maxage=300");
+    expect(pub.headers.get("cache-control")).toContain("s-maxage=3600");
     expect(pub.headers.get("vary")).toContain("Accept-Encoding");
-    expect(pub.headers.get("x-robots-tag")).toBeNull();
+    expect(pub.headers.get("x-robots-tag")).toContain("index, follow");
     expect(await pub.text()).toContain("Player Insights &amp; Targeted Drills");
 
     const priv = await SELF.fetch(`${BASE}/settings`);
@@ -283,5 +285,32 @@ describe("Live Chess Workers API (Miniflare + D1)", () => {
     expect(deep.status).toBe(200);
     expect(deep.headers.get("x-robots-tag")).toBe("noindex, follow");
     expect(deep.headers.get("cache-control")).toBe("private, no-cache");
+
+    // Trailing slash canonical 301
+    const slash = await SELF.fetch(`${BASE}/drills/`, { redirect: "manual" });
+    expect(slash.status).toBe(301);
+    expect(slash.headers.get("location")).toBe(`${BASE}/drills`);
+
+    // Opening guide SSR + real 404 on unknown slug
+    const guide = await SELF.fetch(`${BASE}/openings/sicilian-defense`);
+    expect(guide.status).toBe(200);
+    const guideHtml = await guide.text();
+    expect(guideHtml).toContain("Sicilian Defense (B20)");
+    expect(guideHtml).toContain("1. e4 c5");
+
+    const badGuide = await SELF.fetch(`${BASE}/openings/not-a-real-opening`);
+    expect(badGuide.status).toBe(404);
+    expect(badGuide.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+
+    // llms.txt + ETag 304
+    const llms = await SELF.fetch(`${BASE}/llms.txt`);
+    expect(llms.status).toBe(200);
+    const etag = llms.headers.get("etag");
+    expect(etag).toBeTruthy();
+    expect(await llms.text()).toContain("Sicilian Defense");
+    const notMod = await SELF.fetch(`${BASE}/llms.txt`, {
+      headers: { "If-None-Match": etag! },
+    });
+    expect(notMod.status).toBe(304);
   });
 });
